@@ -18,6 +18,7 @@ module regulated_token::mcms_dispatch_hook {
     const MODE_RECOVER_FROZEN_STORES: u8 = 3;
     const MODE_BURN_FROZEN_STORES: u8 = 4;
     const MODE_FREEZE_STORES: u8 = 5;
+    const MODE_PIN_STORES: u8 = 7;
 
     struct Mode has key {
         mode: u8,
@@ -44,6 +45,8 @@ module regulated_token::mcms_dispatch_hook {
             regulated_token::burn_frozen_stores(admin, vector[store]);
         } else if (mode == MODE_FREEZE_STORES) {
             regulated_token::freeze_stores(admin, vector[store]);
+        } else if (mode == MODE_PIN_STORES) {
+            regulated_token::pin_stores(admin, vector[store]);
         } else {
             regulated_token::unfreeze_stores(admin, vector[store]);
         };
@@ -66,7 +69,12 @@ module regulated_token::mcms_dispatch_test {
 
     use regulated_token::mcms_dispatch_hook;
     use regulated_token::regulated_token;
-    use regulated_token::store_test_helpers::{setup, new_nested_store, stage};
+    use regulated_token::store_test_helpers::{
+        setup,
+        new_nested_store,
+        stage,
+        drain_to_outside
+    };
 
     const HOLDER: address = @0x1000;
     const RECIPIENT: address = @0x3000;
@@ -81,6 +89,7 @@ module regulated_token::mcms_dispatch_test {
     const MODE_BURN_FROZEN_STORES: u8 = 4;
     const MODE_FREEZE_STORES: u8 = 5;
     const MODE_UNFREEZE_STORES: u8 = 6;
+    const MODE_PIN_STORES: u8 = 7;
 
     /// Calls the hook through `derived_supply` on a second asset, as `mcms::dispatch` does.
     fun dispatch(admin: &signer, mode: u8, store: address) {
@@ -219,5 +228,23 @@ module regulated_token::mcms_dispatch_test {
         dispatch(admin, MODE_UNFREEZE_STORES, store_addr);
 
         assert!(!fungible_asset::is_frozen(store));
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    /// `pin_stores` under dispatch unlocks a funded unpinned store for sends and receives.
+    fun test_pin_stores_under_dispatch(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let store = new_staged_store();
+        let store_addr = object::object_address(&store);
+        regulated_token::remove_store_pin_for_testing(store_addr);
+
+        dispatch(admin, MODE_PIN_STORES, store_addr);
+
+        drain_to_outside(&holder, store, STAGED);
+        stage(&holder, store, STAGED);
+        assert!(fungible_asset::balance(store) == STAGED);
     }
 }

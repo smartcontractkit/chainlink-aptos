@@ -83,7 +83,6 @@ module regulated_token::regulated_token {
         mutate_metadata_ref: MutateMetadataRef
     }
 
-    #[resource_group_member(group = aptos_framework::object::ObjectGroup)]
     /// Separate resource so existing TokenState layouts stay upgrade-compatible.
     struct StoreOwnerPins has key {
         pins: BigOrderedMap<address, address>
@@ -224,10 +223,12 @@ module regulated_token::regulated_token {
     const E_STORE_OWNERSHIP_CHANGED: u64 = 17;
     /// Store holds a balance but has no recorded owner pin
     const E_STORE_NOT_PINNED: u64 = 18;
+    /// Store carries the framework frozen flag set by `freeze_stores`
+    const E_STORE_FROZEN: u64 = 19;
 
     #[view]
     public fun type_and_version(): String {
-        string::utf8(b"RegulatedToken 1.0.0")
+        string::utf8(b"RegulatedToken 1.1.0")
     }
 
     #[view]
@@ -374,8 +375,11 @@ module regulated_token::regulated_token {
     ///
     /// #### Aborts
     /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if `store` is not a store.
-    public fun is_store_frozen(store: address): bool {
-        fungible_asset::is_frozen(object::address_to_object<FungibleStore>(store))
+    /// - `E_INVALID_STORE` if `store` holds another token.
+    public fun is_store_frozen(store: address): bool acquires TokenState {
+        let store_obj = object::address_to_object<FungibleStore>(store);
+        assert_owned_store(store_obj, token_metadata_internal());
+        fungible_asset::is_frozen(store_obj)
     }
 
     #[view]
@@ -430,6 +434,12 @@ module regulated_token::regulated_token {
     /// Deposit hook. Aborts if the store's root owner or direct owner is frozen. A funded store
     /// must have a pin matching its root owner; an empty store repins to it. An account's own
     /// primary store needs no pin.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_ACCOUNT_FROZEN` if the store's root owner or direct owner is frozen.
+    /// - `E_STORE_NOT_PINNED` if the store is funded, has no pin and is not an account's own primary store.
+    /// - `E_STORE_OWNERSHIP_CHANGED` if the store is funded and its pin is not its root owner.
     public fun deposit<T: key>(
         store: Object<T>, fa: FungibleAsset, transfer_ref: &TransferRef
     ) {
@@ -447,6 +457,12 @@ module regulated_token::regulated_token {
     /// Withdraw hook. Aborts if the store's root owner or direct owner is frozen. A funded store
     /// must have a pin matching its root owner; an empty store and an account's own primary
     /// store need none.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_ACCOUNT_FROZEN` if the store's root owner or direct owner is frozen.
+    /// - `E_STORE_NOT_PINNED` if the store is funded, has no pin and is not an account's own primary store.
+    /// - `E_STORE_OWNERSHIP_CHANGED` if the store is funded and its pin is not its root owner.
     public fun withdraw<T: key>(
         store: Object<T>, amount: u64, transfer_ref: &TransferRef
     ): FungibleAsset {
@@ -593,8 +609,16 @@ module regulated_token::regulated_token {
         );
     }
 
-    /// Aborts `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose
-    /// funded primary store has no pin matching its root owner.
+    /// Mints `amount` into the primary store of `to`, creating it if needed.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_ONLY_MINTER_OR_BRIDGE` if the caller has neither MINTER_ROLE nor BRIDGE_MINTER_OR_BURNER_ROLE.
+    /// - `E_ACCOUNT_FROZEN` if the root owner or direct owner of `to`'s primary store is frozen.
+    /// - `E_STORE_FROZEN` if `to`'s primary store carries the frozen flag.
+    /// - `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose funded
+    ///   primary store has no pin matching its root owner.
+    /// - `EMAX_SUPPLY_EXCEEDED` (in `fungible_asset`) if the mint exceeds the max supply.
     public entry fun mint(caller: &signer, to: address, amount: u64) {
         let state_obj = token_state_object_internal();
         let token_state = &TokenState[object::object_address(&state_obj)];
@@ -894,22 +918,30 @@ module regulated_token::regulated_token {
     /// the object that owns the store changes hands. A funded store whose holding object changes
     /// hands already locks on its pin, so use this for two other cases:
     /// - a store an account freeze does not reach, such as one whose holding object was deleted
-    ///   before the store was funded, so its root owner is the deleted object's address;
+    ///   before the store was funded, so its root owner is the deleted object's address, or one
+    ///   that a holder who keeps its `ExtendRef` rooted at another address, which only this locks;
     /// - a nested store that `burn_frozen_stores` or `recover_frozen_stores` should act on.
     /// `freeze_account` covers an account's primary store and every store it is the root owner of.
+    /// Freezing an object in the middle of an ownership chain does not lock stores nested under it;
+    /// the checks cover the root owner and the store's direct owner. Freeze the root account, or
+    /// the store with `freeze_stores`, to lock them.
     ///
     /// #### Aborts
     /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks FREEZER_ROLE.
     /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
     public entry fun freeze_stores(
         caller: &signer, stores: vector<address>
     ) acquires TokenMetadataRefs, TokenState {
-        assert_freezer(caller, token_state_object_internal());
+        let state_obj = token_state_object_internal();
+        assert_freezer(caller, state_obj);
 
         let caller_addr = signer::address_of(caller);
+        let token_metadata = token_metadata_from_state_obj(state_obj);
         let transfer_ref = &borrow_token_metadata_refs().transfer_ref;
         for (i in 0..stores.length()) {
             let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_metadata);
             fungible_asset::set_frozen_flag(transfer_ref, store, true);
             event::emit(StoreFrozen { freezer: caller_addr, store: stores[i] });
         };
@@ -921,18 +953,102 @@ module regulated_token::regulated_token {
     /// #### Aborts
     /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks UNFREEZER_ROLE.
     /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
     public entry fun unfreeze_stores(
         caller: &signer, stores: vector<address>
     ) acquires TokenMetadataRefs, TokenState {
-        assert_unfreezer(caller, token_state_object_internal());
+        let state_obj = token_state_object_internal();
+        assert_unfreezer(caller, state_obj);
 
         let caller_addr = signer::address_of(caller);
+        let token_metadata = token_metadata_from_state_obj(state_obj);
         let transfer_ref = &borrow_token_metadata_refs().transfer_ref;
         for (i in 0..stores.length()) {
             let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_metadata);
             fungible_asset::set_frozen_flag(transfer_ref, store, false);
             event::emit(StoreUnfrozen { unfreezer: caller_addr, store: stores[i] });
         };
+    }
+
+    /// Pins each store that has no pin to its current root owner, so a store funded before
+    /// `StoreOwnerPins` existed keeps working with its funds in place. A store that already has
+    /// a pin keeps it. Confirm each store's current root owner first: the pin trusts it.
+    ///
+    /// #### Aborts
+    /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks FREEZER_ROLE.
+    /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
+    public entry fun pin_stores(
+        caller: &signer, stores: vector<address>
+    ) acquires StoreOwnerPins, TokenState {
+        let state_obj = token_state_object_internal();
+        assert_freezer(caller, state_obj);
+
+        let token_state = &TokenState[object::object_address(&state_obj)];
+        let state_addr = token_state_address_internal();
+        if (!exists<StoreOwnerPins>(state_addr)) {
+            let state_signer =
+                &object::generate_signer_for_extending(&token_state.extend_ref);
+            move_to(
+                state_signer,
+                StoreOwnerPins {
+                    pins: big_ordered_map::new_with_config(0, 0, false)
+                }
+            );
+        };
+
+        let token_metadata = token_state.token;
+        let pins = &mut StoreOwnerPins[state_addr].pins;
+        for (i in 0..stores.length()) {
+            let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_metadata);
+            if (!pins.contains(&stores[i])) {
+                let root = object::root_owner(store);
+                pins.add(stores[i], root);
+                event::emit(StoreOwnershipPinned { store: stores[i], root_owner: root });
+            };
+        }
+    }
+
+    /// Moves a funded store's pin to its new root owner; confirm that owner first.
+    ///
+    /// #### Aborts
+    /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks UNFREEZER_ROLE.
+    /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
+    /// - `E_ACCOUNT_FROZEN` if a store's new root owner is frozen.
+    public entry fun repin_stores(
+        caller: &signer, stores: vector<address>
+    ) acquires StoreOwnerPins, TokenState {
+        let state_obj = token_state_object_internal();
+        assert_unfreezer(caller, state_obj);
+
+        let token_state = &TokenState[object::object_address(&state_obj)];
+        let state_addr = token_state_address_internal();
+        if (!exists<StoreOwnerPins>(state_addr)) {
+            let state_signer =
+                &object::generate_signer_for_extending(&token_state.extend_ref);
+            move_to(
+                state_signer,
+                StoreOwnerPins {
+                    pins: big_ordered_map::new_with_config(0, 0, false)
+                }
+            );
+        };
+
+        let token_metadata = token_state.token;
+        let pins = &mut StoreOwnerPins[state_addr].pins;
+        for (i in 0..stores.length()) {
+            let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_metadata);
+            let root = object::root_owner(store);
+            if (pins.get(&stores[i]) != option::some(root)) {
+                assert_not_frozen(root, token_state);
+                pins.upsert(stores[i], root);
+                event::emit(StoreOwnershipPinned { store: stores[i], root_owner: root });
+            };
+        }
     }
 
     /// Batch revoke and grant roles by role number
@@ -1040,8 +1156,17 @@ module regulated_token::regulated_token {
 
     /// Recovers funds from frozen accounts by transferring them to a specified account.
     /// Only callable by accounts with RECOVERY_ROLE.
-    /// Aborts `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose
-    /// funded primary store has no pin matching its root owner.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks RECOVERY_ROLE.
+    /// - `E_ZERO_ADDRESS_NOT_ALLOWED`, `E_CANNOT_TRANSFER_TO_REGULATED_TOKEN` or `E_ACCOUNT_FROZEN`
+    ///   if `to` is not a valid recipient.
+    /// - `E_ACCOUNT_MUST_BE_FROZEN_FOR_RECOVERY` if `from` is not a frozen account.
+    /// - `E_ACCOUNT_FROZEN` if the root owner or direct owner of `to`'s primary store is frozen.
+    /// - `E_STORE_FROZEN` if `to`'s primary store carries the frozen flag.
+    /// - `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose funded
+    ///   primary store has no pin matching its root owner.
     public entry fun recover_frozen_funds(
         caller: &signer, from: address, to: address
     ) {
@@ -1056,7 +1181,18 @@ module regulated_token::regulated_token {
     }
 
     /// Batch version of recover_frozen_funds for processing multiple frozen accounts.
-    /// Only callable by accounts with RECOVERY_ROLE. Same pin aborts as `recover_frozen_funds`.
+    /// Only callable by accounts with RECOVERY_ROLE.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks RECOVERY_ROLE.
+    /// - `E_ZERO_ADDRESS_NOT_ALLOWED`, `E_CANNOT_TRANSFER_TO_REGULATED_TOKEN` or `E_ACCOUNT_FROZEN`
+    ///   if `to` is not a valid recipient.
+    /// - `E_ACCOUNT_MUST_BE_FROZEN_FOR_RECOVERY` if an account in `accounts` is not frozen.
+    /// - `E_ACCOUNT_FROZEN` if the root owner or direct owner of `to`'s primary store is frozen.
+    /// - `E_STORE_FROZEN` if `to`'s primary store carries the frozen flag.
+    /// - `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose funded
+    ///   primary store has no pin matching its root owner.
     public entry fun batch_recover_frozen_funds(
         caller: &signer, accounts: vector<address>, to: address
     ) {
@@ -1082,16 +1218,18 @@ module regulated_token::regulated_token {
     /// - `E_PAUSED` if the token is paused.
     /// - `E_ONLY_BURNER_OR_BRIDGE` if the caller has neither BURNER_ROLE nor BRIDGE_MINTER_OR_BURNER_ROLE.
     /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
     public entry fun burn_frozen_stores(
         caller: &signer, stores: vector<address>
     ) acquires TokenMetadataRefs, TokenState {
         let (
-            burner, burn_ref, _, _, is_bridge_burner
+            burner, burn_ref, token_metadata, _, is_bridge_burner
         ) = validate_burn_frozen_funds(caller);
         let transfer_ref = &borrow_token_metadata_refs().transfer_ref;
 
         for (i in 0..stores.length()) {
             let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_metadata);
             let amount = fungible_asset::balance(store);
             if (fungible_asset::is_frozen(store) && amount > 0) {
                 let fa = fungible_asset::withdraw_with_ref(transfer_ref, store, amount);
@@ -1113,10 +1251,12 @@ module regulated_token::regulated_token {
     /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks RECOVERY_ROLE.
     /// - `E_ZERO_ADDRESS_NOT_ALLOWED`, `E_CANNOT_TRANSFER_TO_REGULATED_TOKEN` or `E_ACCOUNT_FROZEN`
     ///   if `to` is not a valid recipient.
+    /// - `E_STORE_FROZEN` if `to`'s primary store carries the frozen flag.
     /// - `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose funded
     ///   primary store has no pin matching its root owner.
     /// - `E_STORE_MUST_BE_FROZEN_FOR_RECOVERY` if a store does not carry the frozen flag.
     /// - `EOBJECT_DOES_NOT_EXIST` or `ERESOURCE_DOES_NOT_EXIST` (in `object`) if an address is not a store.
+    /// - `E_INVALID_STORE` if a store holds another token.
     public entry fun recover_frozen_stores(
         caller: &signer, stores: vector<address>, to: address
     ) {
@@ -1128,6 +1268,7 @@ module regulated_token::regulated_token {
 
         for (i in 0..stores.length()) {
             let store = object::address_to_object<FungibleStore>(stores[i]);
+            assert_owned_store(store, token_state.token);
             assert!(
                 fungible_asset::is_frozen(store),
                 error::invalid_state(E_STORE_MUST_BE_FROZEN_FOR_RECOVERY)
@@ -1213,7 +1354,16 @@ module regulated_token::regulated_token {
 
     /// In case regulated tokens get stuck in the contract or token state, this function can be used to recover them
     /// This function can only be called by the recovery role
-    /// Same pin aborts as `recover_frozen_funds`.
+    ///
+    /// #### Aborts
+    /// - `E_PAUSED` if the token is paused.
+    /// - `E_MISSING_ROLE` (in `access_control`) if the caller lacks RECOVERY_ROLE.
+    /// - `E_ZERO_ADDRESS_NOT_ALLOWED`, `E_CANNOT_TRANSFER_TO_REGULATED_TOKEN` or `E_ACCOUNT_FROZEN`
+    ///   if `to` is not a valid recipient.
+    /// - `E_ACCOUNT_FROZEN` if the root owner or direct owner of `to`'s primary store is frozen.
+    /// - `E_STORE_FROZEN` if `to`'s primary store carries the frozen flag.
+    /// - `E_STORE_NOT_PINNED` or `E_STORE_OWNERSHIP_CHANGED` if `to` is an object whose funded
+    ///   primary store has no pin matching its root owner.
     public entry fun recover_tokens(caller: &signer, to: address) {
         let (transfer_ref, token_state) = validate_recovery_procedure(caller, to);
         let caller_addr = signer::address_of(caller);
@@ -1328,6 +1478,10 @@ module regulated_token::regulated_token {
         assert_not_frozen(root, token_state);
         // Freezing the holding object alone must block the store, as before the root check.
         assert_not_frozen(object::owner(store), token_state);
+        assert!(
+            !fungible_asset::is_frozen(store),
+            error::invalid_state(E_STORE_FROZEN)
+        );
 
         let store_addr = object::object_address(&store);
         let pins_resource = &mut StoreOwnerPins[state_addr];
@@ -1340,11 +1494,11 @@ module regulated_token::regulated_token {
             // Zero balance; the store rebinds to its current root.
             if (pin != option::some(root)) {
                 pins_resource.pins.upsert(store_addr, root);
-                // Module event, like every other event here, so one indexer path sees them all.
+                // Module event, like every other event this module declares.
                 event::emit(StoreOwnershipPinned { store: store_addr, root_owner: root });
             };
         } else {
-            // A balance is never pinned after the fact: missing or mismatched pin aborts.
+            // A funded store with no pin stays locked until `pin_stores` or recovery.
             assert!(pin.is_some(), error::invalid_state(E_STORE_NOT_PINNED));
             assert!(
                 pin.destroy_some() == root,
@@ -1354,7 +1508,7 @@ module regulated_token::regulated_token {
     }
 
     /// Debits need a pin matching the current root owner;
-    /// A funded store with no pin (predating this state) stays locked until operator recovery,
+    /// A funded store with no pin (predating this state) stays locked until `pin_stores` or recovery,
     /// unless it is an account's own primary store.
     /// An empty store needs no pin: nothing can leave it, and zero-amount debits must keep working.
     fun assert_debit_allowed<T: key>(
@@ -1406,6 +1560,12 @@ module regulated_token::regulated_token {
             fungible_asset::transfer_ref_metadata(transfer_ref) == token_metadata,
             E_INVALID_ASSET
         );
+        assert!(fungible_asset::store_metadata(store) == token_metadata, E_INVALID_STORE);
+    }
+
+    inline fun assert_owned_store<T: key>(
+        store: Object<T>, token_metadata: Object<Metadata>
+    ) {
         assert!(fungible_asset::store_metadata(store) == token_metadata, E_INVALID_STORE);
     }
 

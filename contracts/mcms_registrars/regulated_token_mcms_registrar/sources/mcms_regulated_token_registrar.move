@@ -175,6 +175,22 @@ module regulated_token::mcms_regulated_token_registrar {
             bcs_stream::assert_is_consumed(&stream);
 
             regulated_token::recover_frozen_stores(&caller, stores, to)
+        } else if (function_bytes == b"pin_stores") {
+            let stores =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_address(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+
+            regulated_token::pin_stores(&caller, stores)
+        } else if (function_bytes == b"repin_stores") {
+            let stores =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_address(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+
+            regulated_token::repin_stores(&caller, stores)
         } else if (function_bytes == b"transfer_admin") {
             let new_admin = bcs_stream::deserialize_address(&mut stream);
             bcs_stream::assert_is_consumed(&stream);

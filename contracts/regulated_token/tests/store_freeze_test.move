@@ -2,10 +2,11 @@
 module regulated_token::store_freeze_test {
     use std::account;
     use std::event;
-    use std::fungible_asset;
-    use std::object;
+    use std::fungible_asset::{Self, FungibleStore, Metadata};
+    use std::object::{Self, Object};
     use std::option;
     use std::primary_fungible_store;
+    use std::string;
 
     use regulated_token::regulated_token;
     use regulated_token::store_test_helpers::{
@@ -392,5 +393,209 @@ module regulated_token::store_freeze_test {
 
         regulated_token::unfreeze_stores(admin, vector[primary_addr]);
         assert!(!primary_fungible_store::is_frozen(HOLDER, metadata));
+    }
+
+    fun new_foreign_store(admin: &signer): Object<FungibleStore> {
+        let metadata_ref = object::create_named_object(admin, b"foreign_token");
+        primary_fungible_store::create_primary_store_enabled_fungible_asset(
+            &metadata_ref,
+            option::none(),
+            string::utf8(b"Foreign"),
+            string::utf8(b"F"),
+            0,
+            string::utf8(b""),
+            string::utf8(b"")
+        );
+        let metadata = object::object_from_constructor_ref<Metadata>(&metadata_ref);
+        fungible_asset::create_store(&object::create_object(HOLDER), metadata)
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[expected_failure(abort_code = 0x30013, location = regulated_token::regulated_token)]
+    /// Mint refuses a primary store frozen only by `freeze_stores` (invalid_state(E_STORE_FROZEN)).
+    fun test_mint_into_flag_frozen_store_aborts(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let primary =
+            primary_fungible_store::primary_store(
+                HOLDER, regulated_token::token_metadata()
+            );
+        regulated_token::freeze_stores(admin, vector[object::object_address(&primary)]);
+
+        regulated_token::mint(admin, HOLDER, 1);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[expected_failure(abort_code = 0x30013, location = regulated_token::regulated_token)]
+    /// Store recovery refuses a destination frozen only by `freeze_stores` (invalid_state(E_STORE_FROZEN)).
+    fun test_recover_frozen_stores_into_flag_frozen_store_aborts(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let (_, store) = new_nested_store(HOLDER);
+        stage(&holder, store, STAGED);
+        regulated_token::mint(admin, RECIPIENT, 1);
+        let recipient_primary =
+            primary_fungible_store::primary_store(
+                RECIPIENT, regulated_token::token_metadata()
+            );
+        regulated_token::freeze_stores(
+            admin,
+            vector[
+                object::object_address(&store),
+                object::object_address(&recipient_primary)
+            ]
+        );
+
+        regulated_token::recover_frozen_stores(
+            admin, vector[object::object_address(&store)], RECIPIENT
+        );
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[expected_failure(abort_code = 0x30013, location = regulated_token::regulated_token)]
+    /// `recover_tokens` refuses a destination frozen only by `freeze_stores` (invalid_state(E_STORE_FROZEN)).
+    fun test_recover_tokens_into_flag_frozen_store_aborts(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        regulated_token::mint(admin, @regulated_token, STAGED);
+        regulated_token::mint(admin, RECIPIENT, 1);
+        let recipient_primary =
+            primary_fungible_store::primary_store(
+                RECIPIENT, regulated_token::token_metadata()
+            );
+        regulated_token::freeze_stores(
+            admin, vector[object::object_address(&recipient_primary)]
+        );
+
+        regulated_token::recover_tokens(admin, RECIPIENT);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `freeze_stores` refuses another token's store.
+    fun test_freeze_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::freeze_stores(admin, vector[object::object_address(&foreign)]);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `unfreeze_stores` refuses another token's store.
+    fun test_unfreeze_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::unfreeze_stores(
+            admin, vector[object::object_address(&foreign)]
+        );
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `pin_stores` refuses another token's store instead of pinning it forever.
+    fun test_pin_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::pin_stores(admin, vector[object::object_address(&foreign)]);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `repin_stores` refuses another token's store instead of pinning it.
+    fun test_repin_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::repin_stores(admin, vector[object::object_address(&foreign)]);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `burn_frozen_stores` refuses another token's store.
+    fun test_burn_frozen_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::burn_frozen_stores(
+            admin, vector[object::object_address(&foreign)]
+        );
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `recover_frozen_stores` refuses another token's store.
+    fun test_recover_frozen_stores_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::recover_frozen_stores(
+            admin, vector[object::object_address(&foreign)], RECIPIENT
+        );
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_INVALID_STORE,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// `is_store_frozen` refuses another token's store instead of reporting its flag.
+    fun test_is_store_frozen_rejects_foreign_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let foreign = new_foreign_store(admin);
+
+        regulated_token::is_store_frozen(object::object_address(&foreign));
     }
 }

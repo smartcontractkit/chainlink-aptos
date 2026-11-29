@@ -133,8 +133,7 @@ module regulated_token::store_owner_pin_test {
     }
 
     #[test(admin = @admin, regulated_token = @regulated_token)]
-    /// A pin write emits one module event naming the store and its root owner, a credit that
-    /// keeps the pin emits none, and a rebind names the new root owner.
+    /// A pin emits one module event, a credit that keeps the pin emits none, and a rebind emits one.
     fun test_pin_emits_module_event(
         admin: &signer, regulated_token: &signer
     ) {
@@ -215,8 +214,7 @@ module regulated_token::store_owner_pin_test {
     #[test(admin = @admin, regulated_token = @regulated_token)]
     #[expected_failure(abort_code = 0x30011, location = regulated_token::regulated_token)]
     // invalid_state(E_STORE_OWNERSHIP_CHANGED)
-    /// Known cost: anyone can pin an empty object store by sending it 1 unit, and after the
-    /// holding object changes hands the new owner's deposit aborts until store recovery.
+    /// Anyone can pin a store with 1 unit, so a handoff locks it until `repin_stores` or store recovery.
     fun test_one_unit_deposit_pins_empty_store_before_handoff(
         admin: &signer, regulated_token: &signer
     ) {
@@ -236,8 +234,7 @@ module regulated_token::store_owner_pin_test {
     }
 
     #[test(admin = @admin, regulated_token = @regulated_token)]
-    /// `recover_frozen_funds` pins an object destination's empty store, so the object spends
-    /// the recovered funds right away.
+    /// `recover_frozen_funds` pins an object's empty store, so the object spends the funds at once.
     fun test_recover_frozen_funds_to_object_is_spendable(
         admin: &signer, regulated_token: &signer
     ) {
@@ -494,8 +491,7 @@ module regulated_token::store_owner_pin_test {
     }
 
     #[test(admin = @admin, regulated_token = @regulated_token)]
-    /// After an in-place upgrade no pins exist, yet an account's funded primary store still
-    /// sends and receives: its owner can never change, so it needs no pin.
+    /// After an upgrade, an account's funded primary store sends and receives with no pin.
     fun test_unpinned_primary_store_sends_and_receives_after_upgrade(
         admin: &signer, regulated_token: &signer
     ) {
@@ -574,10 +570,27 @@ module regulated_token::store_owner_pin_test {
     }
 
     #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[expected_failure(abort_code = 0x30011, location = regulated_token::regulated_token)]
+    // invalid_state(E_STORE_OWNERSHIP_CHANGED)
+    /// A deleted object's pinned primary store refuses credits as well as debits.
+    fun test_deleted_object_primary_store_refuses_credit(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holding_ref = object::create_object(HOLDER);
+        let holding_addr = object::address_from_constructor_ref(&holding_ref);
+        let delete_ref = object::generate_delete_ref(&holding_ref);
+        regulated_token::mint(admin, holding_addr, 500);
+
+        object::delete(delete_ref);
+
+        regulated_token::mint(admin, holding_addr, 1);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
     #[expected_failure(abort_code = 0x50003, location = aptos_framework::fungible_asset)]
     // permission_denied(ESTORE_IS_FROZEN)
-    /// An object's funded primary store with no pin, frozen after the upgrade as the README asks,
-    /// stays locked when its frozen owner deletes the object.
+    /// An unpinned funded primary store frozen with `freeze_stores` stays locked after its object is deleted.
     fun test_unpinned_deleted_object_primary_store_stays_frozen(
         admin: &signer, regulated_token: &signer
     ) {
@@ -604,5 +617,120 @@ module regulated_token::store_owner_pin_test {
             OUTSIDE,
             500
         );
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    /// A funded nested store with no pin can be withdrawn from once the freezer pins it.
+    fun test_pin_stores_unlocks_unpinned_store_after_upgrade(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let metadata = regulated_token::token_metadata();
+        let (_holding, store) = new_nested_store(HOLDER);
+        stage(&holder, store, STAGED);
+        regulated_token::remove_store_owner_pins_for_testing();
+
+        regulated_token::pin_stores(admin, vector[object::object_address(&store)]);
+
+        drain_to_outside(&holder, store, STAGED);
+        assert!(primary_fungible_store::balance(OUTSIDE, metadata) == STAGED);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::access_control::E_MISSING_ROLE,
+            location = regulated_token::access_control
+        )
+    ]
+    /// A caller without FREEZER_ROLE cannot pin stores.
+    fun test_pin_stores_requires_freezer_role(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let (_holding, store) = new_nested_store(HOLDER);
+
+        regulated_token::pin_stores(&holder, vector[object::object_address(&store)]);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[expected_failure(abort_code = 0x30011, location = regulated_token::regulated_token)]
+    // invalid_state(E_STORE_OWNERSHIP_CHANGED)
+    /// `pin_stores` never moves an existing pin, so a reparented store stays locked.
+    fun test_pin_stores_keeps_existing_pin(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let outside = account::create_signer_for_test(OUTSIDE);
+        let (holding, store) = new_nested_store(HOLDER);
+        stage(&holder, store, STAGED);
+        object::transfer(&holder, holding, OUTSIDE);
+
+        regulated_token::pin_stores(admin, vector[object::object_address(&store)]);
+
+        drain_to_outside(&outside, store, STAGED);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    /// A funded store whose holding object moved can be repinned, then withdraws and deposits again.
+    fun test_repin_stores_unlocks_reparented_store(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let outside = account::create_signer_for_test(OUTSIDE);
+        let metadata = regulated_token::token_metadata();
+        let (holding, store) = new_nested_store(HOLDER);
+        stage(&holder, store, STAGED);
+        object::transfer(&holder, holding, OUTSIDE);
+
+        regulated_token::repin_stores(admin, vector[object::object_address(&store)]);
+
+        drain_to_outside(&outside, store, 100);
+        stage(&outside, store, 100);
+        assert!(fungible_asset::balance(store) == STAGED);
+        assert!(primary_fungible_store::balance(OUTSIDE, metadata) == 0);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::regulated_token::E_ACCOUNT_FROZEN,
+            location = regulated_token::regulated_token
+        )
+    ]
+    /// Repinning a store whose new root owner is frozen aborts.
+    fun test_repin_stores_refuses_frozen_root(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let (holding, store) = new_nested_store(HOLDER);
+        stage(&holder, store, STAGED);
+        object::transfer(&holder, holding, OUTSIDE);
+        regulated_token::freeze_account(admin, OUTSIDE);
+
+        regulated_token::repin_stores(admin, vector[object::object_address(&store)]);
+    }
+
+    #[test(admin = @admin, regulated_token = @regulated_token)]
+    #[
+        expected_failure(
+            abort_code = regulated_token::access_control::E_MISSING_ROLE,
+            location = regulated_token::access_control
+        )
+    ]
+    /// A caller without UNFREEZER_ROLE cannot repin stores.
+    fun test_repin_stores_requires_unfreezer_role(
+        admin: &signer, regulated_token: &signer
+    ) {
+        setup(admin, regulated_token);
+        let holder = account::create_signer_for_test(HOLDER);
+        let (_holding, store) = new_nested_store(HOLDER);
+
+        regulated_token::repin_stores(&holder, vector[object::object_address(&store)]);
     }
 }
