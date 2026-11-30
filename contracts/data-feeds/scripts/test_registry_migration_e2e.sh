@@ -3,6 +3,10 @@
 #  Data Feeds: Aptos test script for the Registry migration to support 2 Forwarders
 #  • Optional command tracing         :  DEBUG=1 ./test_registry_migration_e2e.sh
 #  • Skip local network auto-shutdown :  SKIP_SHUTDOWN=1 ./test_registry_migration_e2e.sh
+#
+#  N.B. The current data-feeds package depends on the MCMS package. This script
+#  passes mcms=0x4000 and disables MCMS entrypoint registration. Publish the MCMS
+#  package at 0x4000 before the upgrade step, or use the MCMS migration flow.
 # ------------------------------------------------------------------------------
 
 set -euo pipefail
@@ -426,7 +430,7 @@ run "Upgrade registry contract (supports benchmark reports & 2 forwarders)" _out
     --package-dir "$CONTRACTS_ROOT/$DATA_FEEDS_PACKAGE_NAME" \
     --object-address "$DATA_FEEDS_ADDR" \
     --address-name data_feeds \
-    --named-addresses data_feeds="$DATA_FEEDS_ADDR",platform="$PLATFORM_FORWARDER_ADDR",owner="$PUBLISHER_ADDR",platform_secondary="$PLATFORM_SECONDARY_FORWARDER_ADDR",owner_secondary="$PUBLISHER_ADDR" \
+    --named-addresses data_feeds="$DATA_FEEDS_ADDR",platform="$PLATFORM_FORWARDER_ADDR",owner="$PUBLISHER_ADDR",platform_secondary="$PLATFORM_SECONDARY_FORWARDER_ADDR",owner_secondary="$PUBLISHER_ADDR",mcms=0x4000,mcms_register_entrypoints=0x0 \
     --max-gas 50000 --assume-yes
 
 run "Read report 1 after upgrade" OUT_REPORT1_POST \

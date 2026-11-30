@@ -42,13 +42,24 @@ var FunctionInfo = bind.MustParseFunctionInfo(
 	module_router.FunctionInfo,
 )
 
-func Compile(ownerAddress aptos.AccountAddress, platformAddress aptos.AccountAddress, ownerSecondaryAddress aptos.AccountAddress, platformSecondaryAddress aptos.AccountAddress) (compile.CompiledPackage, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner":              ownerAddress,
-		"platform":           platformAddress,
-		"owner_secondary":    ownerSecondaryAddress,
-		"platform_secondary": platformSecondaryAddress,
-	}
+func Compile(
+	address aptos.AccountAddress,
+	ownerAddress aptos.AccountAddress,
+	platformAddress aptos.AccountAddress,
+	ownerSecondaryAddress aptos.AccountAddress,
+	platformSecondaryAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+	registerMCMSEntrypoints bool,
+) (compile.CompiledPackage, error) {
+	namedAddresses := dataFeedsNamedAddresses(
+		ownerAddress,
+		platformAddress,
+		ownerSecondaryAddress,
+		platformSecondaryAddress,
+		mcmsAddress,
+		registerMCMSEntrypoints,
+	)
+	namedAddresses["data_feeds"] = address
 	// Compile using CLI
 	return compile.CompilePackage(contracts.DataFeeds, namedAddresses)
 }
@@ -70,16 +81,42 @@ func DeployToObject(
 	platformAddress aptos.AccountAddress,
 	ownerSecondaryAddress aptos.AccountAddress,
 	platformSecondaryAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+	registerMCMSEntrypoints bool,
 ) (aptos.AccountAddress, *api.PendingTransaction, DataFeeds, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner":              ownerAddress,
-		"platform":           platformAddress,
-		"owner_secondary":    ownerSecondaryAddress,
-		"platform_secondary": platformSecondaryAddress,
-	}
+	namedAddresses := dataFeedsNamedAddresses(
+		ownerAddress,
+		platformAddress,
+		ownerSecondaryAddress,
+		platformSecondaryAddress,
+		mcmsAddress,
+		registerMCMSEntrypoints,
+	)
 	address, tx, err := bind.DeployPackageToObject(auth, client, contracts.DataFeeds, namedAddresses)
 	if err != nil {
 		return aptos.AccountAddress{}, nil, nil, err
 	}
 	return address, tx, Bind(address, client), nil
+}
+
+func dataFeedsNamedAddresses(
+	ownerAddress aptos.AccountAddress,
+	platformAddress aptos.AccountAddress,
+	ownerSecondaryAddress aptos.AccountAddress,
+	platformSecondaryAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+	registerMCMSEntrypoints bool,
+) map[string]aptos.AccountAddress {
+	namedAddresses := map[string]aptos.AccountAddress{
+		"owner":                     ownerAddress,
+		"platform":                  platformAddress,
+		"owner_secondary":           ownerSecondaryAddress,
+		"platform_secondary":        platformSecondaryAddress,
+		"mcms":                      mcmsAddress,
+		"mcms_register_entrypoints": aptos.AccountZero,
+	}
+	if registerMCMSEntrypoints {
+		namedAddresses["mcms_register_entrypoints"] = aptos.AccountOne
+	}
+	return namedAddresses
 }
