@@ -366,17 +366,19 @@ eventLoop:
 				warnedThisTick = true
 			}
 
+			// A per-event failure fails the whole batch before anything is inserted or the
+			// offset advances, so the next tick retries the event from the stored offset.
 			var batchRecords []db.EventRecord
 			for _, event := range events {
 				head, err := l.getBlockHead(event.Version)
 				if err != nil {
 					l.lggr.Errorw("syncEvent: failed to fetch block metadata", "version", event.Version, "error", err)
-					continue
+					return fmt.Errorf("syncEvent: failed to fetch block metadata for version %d: %w", event.Version, err)
 				}
 
 				if err := crutils.RenameMapFields(event.Data, eventConfig.EventFieldRenames); err != nil {
 					l.lggr.Errorw("syncEvent: failed to rename event fields", "error", err)
-					continue
+					return fmt.Errorf("syncEvent: failed to rename event fields at offset %d: %w", event.SequenceNumber, err)
 				}
 
 				record := db.EventRecord{
