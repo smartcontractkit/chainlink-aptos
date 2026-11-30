@@ -73,6 +73,10 @@ func (o *ChainOpts) Validate() (err error) {
 
 var _ Chain = (*chain)(nil)
 
+// rpcTimeout bounds each Aptos RPC request. The custom http.Client below bypasses
+// the SDK's 60s default, so without it a stalled node blocks callers forever.
+const rpcTimeout = 30 * time.Second
+
 type chain struct {
 	starter commonutils.StartStopOnce
 
@@ -84,9 +88,10 @@ type chain struct {
 
 	// clientCache caches a rate-limited Aptos client per node URL to avoid creating
 	// a new NodeClient on every GetClient() call (port exhaustion with aptos-go-sdk v1.12+).
-	// The write lock is held throughout creation so a burst of requests doesn't race to create.
 	clientCacheMu sync.RWMutex
 	clientCache   map[string]aptos.AptosRpcClient
+	// clientTimeout bounds each RPC issued through a cached client.
+	clientTimeout time.Duration
 
 	// headerRT captures X-APTOS-LEDGER-OLDEST-VERSION from /events/ responses so the
 	// LogPoller can detect pruning on the non-empty events path (HTTP 200 + events whose
@@ -128,13 +133,14 @@ func newChain(cfg *config.TOMLConfig, loopKs loop.Keystore, lggr logger.Logger, 
 	}
 
 	ch := &chain{
-		id:          cfg.ChainID,
-		cfg:         cfg,
-		lggr:        logger.Named(lggr, "Chain"),
-		ds:          ds,
-		keyStore:    loopKs,
-		clientCache: make(map[string]aptos.AptosRpcClient),
-		headerRT:    NewHeaderCapturingRoundTripper(nil), // wraps http.DefaultTransport
+		id:            cfg.ChainID,
+		cfg:           cfg,
+		lggr:          logger.Named(lggr, "Chain"),
+		ds:            ds,
+		keyStore:      loopKs,
+		clientCache:   make(map[string]aptos.AptosRpcClient),
+		clientTimeout: rpcTimeout,
+		headerRT:      NewHeaderCapturingRoundTripper(nil), // wraps http.DefaultTransport
 	}
 
 	ch.txm, err = txm.New(lggr, loopKs, *cfg.TransactionManager, ch.GetClient, cfg.ChainID)
@@ -197,8 +203,8 @@ func (c *chain) KeyStore() loop.Keystore {
 // GetClient returns a client, randomly selecting one from available and valid nodes.
 // Clients are cached per node URL. Uses http.DefaultClient so all NodeClients share
 // the process-wide default transport (avoids port exhaustion with aptos-go-sdk v1.12+).
-// The write lock is held throughout creation so a burst of requests cannot race to
-// create multiple clients for the same URL (last writer wins / leaked clients).
+// Clients are created and verified without the lock, so a slow node cannot block
+// callers for other nodes; the lock only guards cache reads, inserts and deletes.
 func (c *chain) GetClient() (aptos.AptosRpcClient, error) {
 	nodes := c.cfg.Nodes
 	if len(nodes) == 0 {
@@ -233,22 +239,23 @@ func (c *chain) GetClient() (aptos.AptosRpcClient, error) {
 		}
 	}
 
-	// Slow path: create and cache. Hold lock for entire creation so only one goroutine
-	// creates per URL (avoids race where burst of requests all create, last writer wins).
-	c.clientCacheMu.Lock()
-	defer c.clientCacheMu.Unlock()
+	// Slow path: create and verify outside the lock so a slow node cannot block
+	// callers for other nodes. Re-check the cache under the lock before inserting.
 	for _, i := range index {
 		node := nodes[i]
 		urlStr := node.URL.String()
-		if c.clientCache[urlStr] != nil {
-			return c.clientCache[urlStr], nil
+		c.clientCacheMu.RLock()
+		cached := c.clientCache[urlStr]
+		c.clientCacheMu.RUnlock()
+		if cached != nil {
+			return cached, nil
 		}
 		// Use a dedicated *http.Client whose Transport is the header-capturing round
 		// tripper (wrapping http.DefaultTransport). This lets the LogPoller read the
 		// X-APTOS-LEDGER-OLDEST-VERSION response header on successful /events/ calls,
 		// which the aptos-go-sdk discards on 2xx responses. The client is per-URL but
 		// shares the single c.headerRT instance so the LogPoller reads a consistent value.
-		httpClient := &http.Client{Transport: c.headerRT}
+		httpClient := &http.Client{Transport: c.headerRT, Timeout: c.clientTimeout}
 		client, err := aptos.NewNodeClientWithHttpClient(urlStr, 0, httpClient)
 		if err != nil {
 			c.lggr.Warnw("failed to create node", "name", node.Name, "aptos-url", node.URL, "err", err)
@@ -270,7 +277,13 @@ func (c *chain) GetClient() (aptos.AptosRpcClient, error) {
 			500,            // max requests in-flight
 			30*time.Second, // timeout
 		)
+		c.clientCacheMu.Lock()
+		if cached := c.clientCache[urlStr]; cached != nil {
+			c.clientCacheMu.Unlock()
+			return cached, nil
+		}
 		c.clientCache[urlStr] = rateLimitedClient
+		c.clientCacheMu.Unlock()
 		c.lggr.Debugw("Created and cached client", "name", node.Name, "url", node.URL)
 		return rateLimitedClient, nil
 	}
