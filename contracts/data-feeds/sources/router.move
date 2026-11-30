@@ -190,7 +190,13 @@ module data_feeds::router {
             let config_id = bcs_stream::deserialize_vector_u8(&mut stream);
             let fee_config_id = bcs_stream::deserialize_vector_u8(&mut stream);
             bcs_stream::assert_is_consumed(&stream);
-            configure_feeds(&caller, feed_ids, descriptions, config_id, fee_config_id)
+            configure_feeds(
+                &caller,
+                feed_ids,
+                descriptions,
+                config_id,
+                fee_config_id
+            )
         } else if (function_bytes == b"transfer_ownership") {
             let to = bcs_stream::deserialize_address(&mut stream);
             bcs_stream::assert_is_consumed(&stream);

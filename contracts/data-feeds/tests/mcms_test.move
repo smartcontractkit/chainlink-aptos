@@ -12,10 +12,8 @@ module data_feeds::mcms_test {
     use data_feeds::registry;
     use data_feeds::router;
 
-    const FEED_ID: vector<u8> =
-        x"0101010101010101010101010101010101010101010101010101010101010101";
-    const FEED_ID_2: vector<u8> =
-        x"0202020202020202020202020202020202020202020202020202020202020202";
+    const FEED_ID: vector<u8> = x"0101010101010101010101010101010101010101010101010101010101010101";
+    const FEED_ID_2: vector<u8> = x"0202020202020202020202020202020202020202020202020202020202020202";
     const CONFIG_ID: vector<u8> = x"99";
     const DESCRIPTION: vector<u8> = b"LINK / USD";
 
@@ -33,8 +31,12 @@ module data_feeds::mcms_test {
         mcms_registry::init_module_for_testing(mcms);
         mcms_account::init_module_for_testing(mcms);
 
-        registry::test_register_mcms_entrypoint(publisher);
-        router::test_register_mcms_entrypoint(publisher);
+        if (@mcms_register_entrypoints == @0x1) {
+            data_feeds::mcms_migration::test_init_module(publisher);
+        } else {
+            registry::test_register_mcms_entrypoint(publisher);
+            router::test_register_mcms_entrypoint(publisher);
+        };
 
         let mcms_owner =
             mcms_registry::get_preexisting_code_object_owner_address(@data_feeds);
@@ -48,7 +50,10 @@ module data_feeds::mcms_test {
     fun dispatch_registry(function: vector<u8>, data: vector<u8>) {
         let metadata =
             mcms_registry::test_start_dispatch(
-                @data_feeds, string::utf8(b"registry"), string::utf8(function), data
+                @data_feeds,
+                string::utf8(b"registry"),
+                string::utf8(function),
+                data
             );
         registry::mcms_entrypoint(metadata);
         mcms_registry::test_finish_dispatch(@data_feeds);
@@ -57,7 +62,10 @@ module data_feeds::mcms_test {
     fun dispatch_router(function: vector<u8>, data: vector<u8>) {
         let metadata =
             mcms_registry::test_start_dispatch(
-                @data_feeds, string::utf8(b"router"), string::utf8(function), data
+                @data_feeds,
+                string::utf8(b"router"),
+                string::utf8(function),
+                data
             );
         router::mcms_entrypoint(metadata);
         mcms_registry::test_finish_dispatch(@data_feeds);
@@ -71,13 +79,15 @@ module data_feeds::mcms_test {
         data
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_set_feeds(
         owner: &signer,
         publisher: &signer,
@@ -85,7 +95,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         dispatch_registry(
             b"set_feeds", set_feeds_data(FEED_ID, string::utf8(DESCRIPTION))
@@ -105,13 +121,15 @@ module data_feeds::mcms_test {
         );
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_remove_feeds(
         owner: &signer,
         publisher: &signer,
@@ -119,7 +137,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         dispatch_registry(
             b"set_feeds", set_feeds_data(FEED_ID, string::utf8(DESCRIPTION))
@@ -130,13 +154,15 @@ module data_feeds::mcms_test {
         assert!(registry::test_feed_count() == 0, 2);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_update_descriptions(
         owner: &signer,
         publisher: &signer,
@@ -144,7 +170,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         dispatch_registry(
             b"set_feeds", set_feeds_data(FEED_ID, string::utf8(DESCRIPTION))
@@ -152,7 +184,10 @@ module data_feeds::mcms_test {
 
         let data = vector[];
         vector::append(&mut data, bcs::to_bytes(&vector[FEED_ID]));
-        vector::append(&mut data, bcs::to_bytes(&vector[string::utf8(b"new description")]));
+        vector::append(
+            &mut data,
+            bcs::to_bytes(&vector[string::utf8(b"new description")])
+        );
         dispatch_registry(b"update_descriptions", data);
 
         let metadata = registry::get_feed_metadata(vector[FEED_ID]);
@@ -163,13 +198,15 @@ module data_feeds::mcms_test {
         );
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_set_workflow_config(
         owner: &signer,
         publisher: &signer,
@@ -177,7 +214,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         let owners = vector[vector[1u8]];
         let names = vector[vector[2u8]];
@@ -191,13 +234,15 @@ module data_feeds::mcms_test {
         assert!(actual_names == names, 2);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_transfer_ownership(
         owner: &signer,
         publisher: &signer,
@@ -205,20 +250,28 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         let new_owner = @0xbeef;
         dispatch_registry(b"transfer_ownership", bcs::to_bytes(&new_owner));
         assert!(registry::test_get_pending_owner() == new_owner, 1);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_accept_ownership(
         owner: &signer,
         publisher: &signer,
@@ -226,7 +279,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         let mcms_owner =
             mcms_registry::get_preexisting_code_object_owner_address(@data_feeds);
@@ -234,13 +293,15 @@ module data_feeds::mcms_test {
         assert!(router::get_owner() == mcms_owner, 2);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     fun test_mcms_router_configure_feeds(
         owner: &signer,
         publisher: &signer,
@@ -248,7 +309,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         let data = set_feeds_data(FEED_ID, string::utf8(DESCRIPTION));
         vector::append(&mut data, bcs::to_bytes(&vector[1u8]));
@@ -258,13 +325,15 @@ module data_feeds::mcms_test {
         assert!(vector::length(&metadata) == 1, 1);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 65551, location = data_feeds::registry)]
     fun test_mcms_unknown_function(
         owner: &signer,
@@ -273,17 +342,25 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
         dispatch_registry(b"not_a_function", vector[]);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 196611, location = mcms::bcs_stream)]
     fun test_mcms_trailing_bytes(
         owner: &signer,
@@ -292,17 +369,25 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
         dispatch_registry(b"accept_ownership", vector[0u8]);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 196610, location = mcms::mcms_registry)]
     fun test_mcms_not_dispatched(
         owner: &signer,
@@ -311,7 +396,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
 
         let metadata =
             mcms_registry::test_start_dispatch(
@@ -327,13 +418,15 @@ module data_feeds::mcms_test {
         registry::mcms_entrypoint(metadata);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
     fun test_mcms_old_owner_rejected(
         owner: &signer,
@@ -342,7 +435,13 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
         registry::set_feeds(
             owner,
             vector[FEED_ID],
@@ -351,13 +450,15 @@ module data_feeds::mcms_test {
         );
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        platform_secondary = @platform_secondary,
-        mcms = @mcms
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 65543, location = mcms::mcms_registry)]
     fun test_register_entrypoint_twice(
         owner: &signer,
@@ -366,7 +467,642 @@ module data_feeds::mcms_test {
         platform_secondary: &signer,
         mcms: &signer
     ) {
-        setup(owner, publisher, platform, platform_secondary, mcms);
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
         registry::test_register_mcms_entrypoint(publisher);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 131074, location = mcms::bcs_stream)]
+    fun test_registry_truncated_bcs(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_registry(b"transfer_ownership", vector[0u8]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65537, location = mcms::bcs_stream)]
+    fun test_registry_malformed_bcs(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_registry(b"set_feeds", x"808080808000");
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65539, location = mcms::mcms_registry)]
+    fun test_registry_wrong_callback(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        let metadata =
+            mcms_registry::test_start_dispatch(
+                @data_feeds,
+                string::utf8(b"router"),
+                string::utf8(b"accept_ownership"),
+                vector[]
+            );
+        registry::mcms_entrypoint(metadata);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
+    fun test_registry_loses_access(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_registry(b"transfer_ownership", bcs::to_bytes(&@owner));
+        registry::accept_ownership(owner);
+        assert!(registry::get_owner() == @owner, 1);
+        dispatch_registry(b"transfer_ownership", bcs::to_bytes(&@0xbeef));
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 131074, location = mcms::bcs_stream)]
+    fun test_router_truncated_bcs(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"transfer_ownership", vector[0u8]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65537, location = mcms::bcs_stream)]
+    fun test_router_malformed_bcs(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"configure_feeds", x"808080808000");
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65539, location = mcms::mcms_registry)]
+    fun test_router_wrong_callback(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        let metadata =
+            mcms_registry::test_start_dispatch(
+                @data_feeds,
+                string::utf8(b"registry"),
+                string::utf8(b"accept_ownership"),
+                vector[]
+            );
+        router::mcms_entrypoint(metadata);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65536, location = data_feeds::router)]
+    fun test_router_loses_access(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"transfer_ownership", bcs::to_bytes(&@owner));
+        router::accept_ownership(owner);
+        assert!(router::get_owner() == @owner, 1);
+        dispatch_router(b"transfer_ownership", bcs::to_bytes(&@0xbeef));
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65540, location = data_feeds::router)]
+    fun test_router_unknown_function(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"unknown", vector[]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 196611, location = mcms::bcs_stream)]
+    fun test_router_trailing_bytes(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"accept_ownership", vector[0u8]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 196610, location = mcms::mcms_registry)]
+    fun test_router_not_dispatched(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        let metadata =
+            mcms_registry::test_start_dispatch(
+                @data_feeds,
+                string::utf8(b"router"),
+                string::utf8(b"transfer_ownership"),
+                bcs::to_bytes(&@owner)
+            );
+        router::mcms_entrypoint(metadata);
+        mcms_registry::test_finish_dispatch(@data_feeds);
+        router::mcms_entrypoint(metadata);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
+    fun test_registry_old_owner_remove_feeds(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        registry::remove_feeds(owner, vector[]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
+    fun test_registry_old_owner_update_descriptions(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        registry::update_descriptions(owner, vector[], vector[]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
+    fun test_registry_old_owner_set_workflow_config(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        registry::set_workflow_config(owner, vector[vector[1u8]], vector[]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
+    fun test_registry_old_owner_transfer_ownership(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        registry::transfer_ownership(owner, @0xbeef);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327691, location = data_feeds::registry)]
+    fun test_registry_old_owner_accept_ownership(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        registry::accept_ownership(owner);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65536, location = data_feeds::router)]
+    fun test_router_old_owner_configure_feeds(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        router::configure_feeds(owner, vector[], vector[], CONFIG_ID, vector[]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 65536, location = data_feeds::router)]
+    fun test_router_old_owner_transfer_ownership(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        router::transfer_ownership(owner, @0xbeef);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    #[expected_failure(abort_code = 327682, location = data_feeds::router)]
+    fun test_router_old_owner_accept_ownership(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        router::accept_ownership(owner);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    fun test_router_transfer_back(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_router(b"transfer_ownership", bcs::to_bytes(&@owner));
+        router::accept_ownership(owner);
+        assert!(router::get_owner() == @owner, 1);
+        router::configure_feeds(
+            owner,
+            vector[FEED_ID_2],
+            vector[string::utf8(DESCRIPTION)],
+            CONFIG_ID,
+            vector[]
+        );
+        assert!(registry::test_feed_count() == 1, 2);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
+    fun test_reports_after_migration(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        dispatch_registry(
+            b"set_feeds", set_feeds_data(FEED_ID, string::utf8(DESCRIPTION))
+        );
+        let metadata =
+            x"00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+        let config = bcs::to_bytes(&vector[vector::slice(&metadata, 42, 62)]);
+        vector::append(
+            &mut config,
+            bcs::to_bytes(&vector<vector<u8>>[])
+        );
+        dispatch_registry(b"set_workflow_config", config);
+        let report =
+            x"00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000001";
+        vector::append(&mut report, FEED_ID);
+        vector::append(
+            &mut report,
+            x"0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000002a"
+        );
+        platform::forwarder::test_dispatch(@data_feeds, metadata, report);
+        let values = router::get_benchmarks(owner, vector[FEED_ID], vector[]);
+        assert!(registry::get_benchmark_value(&values[0]) == 42, 1);
+        report[127] = 2;
+        report[159] = 43;
+        platform_secondary::forwarder::test_dispatch(@data_feeds, metadata, report);
+        let values = router::get_benchmarks(owner, vector[FEED_ID], vector[]);
+        assert!(registry::get_benchmark_value(&values[0]) == 43, 2);
     }
 }
