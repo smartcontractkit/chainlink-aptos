@@ -857,7 +857,9 @@ module data_feeds::registry {
                     &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
                 );
             bcs_stream::assert_is_consumed(&stream);
-            set_workflow_config(&caller, allowed_workflow_owners, allowed_workflow_names)
+            set_workflow_config(
+                &caller, allowed_workflow_owners, allowed_workflow_names
+            )
         } else if (function_bytes == b"transfer_ownership") {
             let to = bcs_stream::deserialize_address(&mut stream);
             bcs_stream::assert_is_consumed(&stream);
@@ -922,18 +924,20 @@ module data_feeds::registry {
     }
 
     #[test_only]
-    public fun test_get_workflow_config(): (
-        vector<vector<u8>>, vector<vector<u8>>
-    ) acquires Registry {
+    public fun test_get_workflow_config()
+        : (vector<vector<u8>>, vector<vector<u8>>) acquires Registry {
         let WorkflowConfig {
-            allowed_workflow_owners, allowed_workflow_names
+            allowed_workflow_owners,
+            allowed_workflow_names
         } = get_workflow_config();
         (allowed_workflow_owners, allowed_workflow_names)
     }
 
     #[test_only]
     public fun test_feed_count(): u64 acquires Registry {
-        simple_map::length(&borrow_global<Registry>(get_state_addr()).feeds)
+        simple_map::length(
+            &borrow_global<Registry>(get_state_addr()).feeds
+        )
     }
 
     #[test_only]
