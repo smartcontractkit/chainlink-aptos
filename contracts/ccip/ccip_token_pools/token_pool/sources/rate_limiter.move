@@ -57,12 +57,12 @@ module ccip_token_pool::rate_limiter {
     public fun set_token_bucket_config(
         bucket: &mut TokenBucket, is_enabled: bool, capacity: u64, rate: u64
     ) {
+        update_bucket(bucket);
+
         bucket.tokens = min(bucket.tokens, capacity);
         bucket.capacity = capacity;
         bucket.rate = rate;
         bucket.is_enabled = is_enabled;
-
-        update_bucket(bucket);
     }
 
     inline fun update_bucket(bucket: &mut TokenBucket) {

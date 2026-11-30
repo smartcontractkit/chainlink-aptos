@@ -33,4 +33,19 @@ module ccip_token_pool::rate_limiter_test {
 
         rate_limiter::consume(&mut bucket, 1_000);
     }
+
+    #[test(aptos_framework = @aptos_framework)]
+    #[expected_failure(abort_code = 0x10002, location = ccip_token_pool::rate_limiter)]
+    fun set_token_bucket_config_refills_at_old_rate(
+        aptos_framework: &signer
+    ) {
+        timestamp::set_time_has_started_for_testing(aptos_framework);
+
+        let bucket = rate_limiter::new(true, 1_000_000, 1);
+        timestamp::update_global_time_for_test_secs(100);
+
+        rate_limiter::set_token_bucket_config(&mut bucket, true, 1_000_000, 1_000);
+
+        rate_limiter::consume(&mut bucket, 101);
+    }
 }
