@@ -13,6 +13,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/sqlutil"
+	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
 	commonutils "github.com/smartcontractkit/chainlink-common/pkg/utils"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/db"
@@ -25,6 +26,15 @@ import (
 type eventStore interface {
 	GetLatestEventMeta(ctx context.Context, eventAccountAddress, eventHandle, eventFieldName string) (offset, txVersion uint64, found bool, err error)
 	InsertEvents(ctx context.Context, records []db.EventRecord) error
+}
+
+// txStore is the narrow DB interface used by syncTransmitterTxs. The concrete
+// type *db.DBStore satisfies it; unit tests substitute a fake implementation.
+type txStore interface {
+	GetTransmitterSequenceNum(ctx context.Context, transmitterAddress string) (uint64, error)
+	UpdateTransmitterSequence(ctx context.Context, transmitterAddress string, sequenceNumber uint64) error
+	InsertEvents(ctx context.Context, records []db.EventRecord) error
+	QueryEvents(ctx context.Context, eventAccountAddress, eventHandle, eventFieldName string, expressions []query.Expression, limitAndSort query.LimitAndSort) ([]db.EventRecord, error)
 }
 
 // OldestLedgerVersionProvider exposes the most recently captured
@@ -48,6 +58,7 @@ type AptosLogPoller struct {
 	lggr      logger.Logger
 	dbStore   *db.DBStore
 	evStore   eventStore // narrow interface used by syncEvent; set to dbStore by default
+	txStore   txStore    // narrow interface used by syncTransmitterTxs; set to dbStore by default
 	config    *Config
 	getClient func() (aptos.AptosRpcClient, error)
 	chainInfo types.ChainInfo
@@ -131,6 +142,7 @@ func NewLogPoller(lggr logger.Logger, chainInfo types.ChainInfo, getClient func(
 		lggr:      logger.Named(lggr, "AptosLogPoller"),
 		dbStore:   dbStore,
 		evStore:   dbStore,
+		txStore:   dbStore,
 		config:    cfg,
 		getClient: getClient,
 		chainInfo: chainInfo,
