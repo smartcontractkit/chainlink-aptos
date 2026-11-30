@@ -297,6 +297,31 @@ func TestSyncEvent_EventConversionFailure_AbortsBatchWithoutAdvancingOffset(t *t
 		"nothing from the failed batch may be persisted, or the stored offset would advance past the failed event")
 }
 
+func TestSyncEvent_BlockFetchPruned_ReturnsErrPrunedOffset(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeEventStore{offset: 0, found: false}
+	rpc := mocks.NewAptosRpcClient(t)
+	lp := buildPoller(t, rpc, store)
+
+	addr := boundAddr(t, "0x1")
+	fieldName := "block_pruned_events"
+	pruned := &aptos.HttpError{StatusCode: http.StatusGone, Status: "410 Gone", Body: []byte(`{"error":"gone"}`)}
+
+	rpc.On("AccountResource", addr, addr.String()+"::test::TestHandle").
+		Return(testResource(fieldName), nil).Once()
+	rpc.On("EventsByCreationNumber", addr, "3", &store.offset, lp.config.EventBatchSize).
+		Return([]*api.Event{testEvent(0, 100), testEvent(1, 101)}, nil).Once()
+	rpc.On("BlockByVersion", uint64(100), false).Return(testBlock(), nil).Once()
+	rpc.On("BlockByVersion", uint64(101), false).Return((*api.Block)(nil), pruned).Once()
+
+	err := lp.syncEvent(context.Background(), addr, testEventConfig(fieldName), "test")
+	require.Error(t, err)
+	assert.True(t, IsPrunedOffset(err), "expected ErrPrunedOffset, got: %v", err)
+	assert.Empty(t, store.inserted)
+	assert.True(t, lp.isHandleWarned(handleKey(testEventHandle(addr), fieldName)))
+}
+
 // TestSyncEvent_SequenceGap_EventsStillInserted verifies that a gap in event sequence
 // numbers triggers the gap metric (via log) but events are still inserted.
 func TestSyncEvent_SequenceGap_EventsStillInserted(t *testing.T) {
