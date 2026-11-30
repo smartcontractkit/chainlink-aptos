@@ -12,9 +12,11 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk/api"
 	"github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/config"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/db"
@@ -800,4 +802,27 @@ func TestSyncEvent_TwoHandlesSameField_WarningNotClobbered(t *testing.T) {
 	assert.Equal(t, 1.0, prom.PrunedWarningActiveValue(lpA.chainInfo, handleA, sharedField),
 		"handle A warning gauge must NOT be clobbered by handle B — they share eventFieldName "+
 			"but have different eventHandles; the paging signal for A must stay raised while A is pruned")
+}
+
+// TestComputeEventAccountAddress_EmptyViewResult verifies that a view function
+// resolving the event account address which returns no values yields an error
+// rather than panicking on an out-of-range index into the result.
+func TestComputeEventAccountAddress_EmptyViewResult(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeEventStore{}
+	rpc := mocks.NewAptosRpcClient(t)
+	lp := buildPoller(t, rpc, store)
+
+	addr := boundAddr(t, "0x1")
+	rpc.On("View", mock.Anything).Return([]any{}, nil).Once()
+
+	var err error
+	require.NotPanics(t, func() {
+		_, err = lp.computeEventAccountAddress(addr, &aptostypes.ContractReaderEvent{
+			EventAccountAddress: "resolver::event_addr",
+		})
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no values")
 }
