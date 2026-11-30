@@ -666,6 +666,9 @@ func (a *aptosChainReader) computeEventAccountAddress(boundAddress aptos.Account
 		if err != nil {
 			return eventAccountAddress, fmt.Errorf("failed to call view function: %+w", err)
 		}
+		if len(data) != 1 {
+			return eventAccountAddress, fmt.Errorf("view function %s returned %d values, expected 1", cacheKey, len(data))
+		}
 		err = codec0.DecodeAptosJsonValue(data[0], &eventAccountAddress)
 		if err != nil {
 			return eventAccountAddress, fmt.Errorf("failed to decode event account address function output: %+w", err)
