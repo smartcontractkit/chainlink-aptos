@@ -348,9 +348,9 @@ eventLoop:
 					"offset", latestOffset,
 					"layer", "nonempty-header")
 				warnedThisTick = true
-				// Fall through: still insert the events we received (they're real) and
-				// advance the offset. The warning tells the NOP that earlier events in the
-				// pruned range may be missing and need archive-node reindex.
+				// Fall through: insert the events we received (they're real) and advance the
+				// offset. If a block fetch for a pruned version fails, the loop below returns
+				// ErrPrunedOffset and the handle waits for an archive node.
 			}
 
 			// Sequence gap check: detect missing events between the stored offset and the
@@ -372,6 +372,14 @@ eventLoop:
 			for _, event := range events {
 				head, err := l.getBlockHead(event.Version)
 				if err != nil {
+					if ClassifyEventsRPCError(err) == ErrorClassPruned {
+						prom.ReportPrunedOffset(l.chainInfo, eventHandle, eventFieldName)
+						l.raisePrunedWarning(hKey, eventHandle, eventFieldName,
+							"version", event.Version,
+							"offset", event.SequenceNumber,
+							"layer", "block-metadata")
+						return fmt.Errorf("syncEvent: block metadata for version %d: %w", event.Version, ErrPrunedOffset)
+					}
 					l.lggr.Errorw("syncEvent: failed to fetch block metadata", "version", event.Version, "error", err)
 					return fmt.Errorf("syncEvent: failed to fetch block metadata for version %d: %w", event.Version, err)
 				}
