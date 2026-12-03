@@ -1,8 +1,6 @@
 package bind
 
 import (
-	"fmt"
-
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 
@@ -21,17 +19,9 @@ const (
 // largePackagesPublishers maps well-known chain IDs (1 = mainnet, 2 = testnet)
 // to the predeployed LargePackages publisher address. On any other network the
 // publisher has to be deployed.
-var largePackagesPublishers = map[uint8]aptos.AccountAddress{
-	1: mustParseAddress(LargePackagesModuleAddress),
-	2: mustParseAddress(LargePackagesTestnetAddress),
-}
-
-func mustParseAddress(s string) aptos.AccountAddress {
-	var address aptos.AccountAddress
-	if err := address.ParseStringRelaxed(s); err != nil {
-		panic(fmt.Sprintf("invalid address %s: %v", s, err))
-	}
-	return address
+var largePackagesPublishers = map[uint8]string{
+	1: LargePackagesModuleAddress,
+	2: LargePackagesTestnetAddress,
 }
 
 type LargePackagesInterface interface {
@@ -49,12 +39,13 @@ func DeployOrBindLargePackages(
 	if err != nil {
 		return aptos.AccountAddress{}, nil, LargePackages{}, err
 	}
-	predeployedAddress, ok := largePackagesPublishers[nodeInfo.ChainId]
+	publisher, ok := largePackagesPublishers[nodeInfo.ChainId]
 	if !ok {
 		return DeployLargePackages(auth, client)
 	}
-	if _, err := client.AccountModule(predeployedAddress, "large_packages"); err != nil {
-		return aptos.AccountAddress{}, nil, LargePackages{}, fmt.Errorf("check large_packages publisher %s: %w", predeployedAddress.String(), err)
+	var predeployedAddress aptos.AccountAddress
+	if err := predeployedAddress.ParseStringRelaxed(publisher); err != nil {
+		return aptos.AccountAddress{}, nil, LargePackages{}, err
 	}
 	largePackagesContract := NewBoundContract(predeployedAddress, "large_packages", "large_packages", client)
 	return predeployedAddress, nil, LargePackages{Address: predeployedAddress, LargePackagesTransactor: LargePackagesTransactor{BoundContract: largePackagesContract}}, nil

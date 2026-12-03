@@ -209,13 +209,13 @@ func prepareLargePackagesDeploy(
 	options []any,
 ) (LargePackages, *TransactOpts, error) {
 	// TODO this should only be done once
-	lpAddress, tx, lp, err := DeployOrBindLargePackages(auth, client)
+	_, deployTx, lp, err := DeployOrBindLargePackages(auth, client)
 	if err != nil {
 		return LargePackages{}, nil, err
 	}
-	if tx != nil {
-		// tx will be nil if the contract has already been deployed
-		if err := confirmTransaction(client, tx.Hash); err != nil {
+	if deployTx != nil {
+		// The transaction is nil when the contract is already deployed.
+		if err := confirmTransaction(client, deployTx.Hash); err != nil {
 			return LargePackages{}, nil, fmt.Errorf("confirm large packages publisher deployment: %w", err)
 		}
 	}
@@ -225,19 +225,16 @@ func prepareLargePackagesDeploy(
 		MaxGasAmount: extractMaxGasAmount(withDefaultDeployGas(options)),
 	}
 
-	// Check if staging area is empty and clear if it isn't
-	_, err = client.AccountResource(auth.AccountAddress(), fmt.Sprintf("%s::large_packages::StagingArea", lpAddress.String()))
-	switch {
-	case err == nil:
-		// if there is no error that means the staging area is not empty
-		tx, err = lp.CleanupStagingArea(transactOpts)
+	// Check if staging area is empty and clear if it isn't.
+	if _, err := client.AccountResource(auth.AccountAddress(), fmt.Sprintf("%s::large_packages::StagingArea", lp.Address.String())); err == nil {
+		cleanupTx, err := lp.CleanupStagingArea(transactOpts)
 		if err != nil {
 			return LargePackages{}, nil, fmt.Errorf("failed to clean up staging area: %w", err)
 		}
-		if err := confirmTransaction(client, tx.Hash); err != nil {
+		if err := confirmTransaction(client, cleanupTx.Hash); err != nil {
 			return LargePackages{}, nil, fmt.Errorf("confirm staging area cleanup: %w", err)
 		}
-	case !isAptosNotFound(err, "resource_not_found", "account_not_found"):
+	} else if !isAptosNotFound(err, "resource_not_found", "account_not_found") {
 		return LargePackages{}, nil, fmt.Errorf("check staging area: %w", err)
 	}
 

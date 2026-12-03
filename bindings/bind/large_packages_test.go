@@ -2,7 +2,6 @@ package bind
 
 import (
 	"errors"
-	"net/http"
 	"testing"
 
 	"github.com/aptos-labs/aptos-go-sdk"
@@ -13,9 +12,6 @@ import (
 type largePackagesTestClient struct {
 	aptos.AptosRpcClient
 	chainID    uint8
-	moduleAddr aptos.AccountAddress
-	moduleName string
-	moduleErr  error
 	accountErr error
 	waitResult *api.UserTransaction
 	waitErr    error
@@ -23,15 +19,6 @@ type largePackagesTestClient struct {
 
 func (c *largePackagesTestClient) Info() (aptos.NodeInfo, error) {
 	return aptos.NodeInfo{ChainId: c.chainID}, nil
-}
-
-func (c *largePackagesTestClient) AccountModule(address aptos.AccountAddress, name string, _ ...uint64) (*api.MoveBytecode, error) {
-	c.moduleAddr = address
-	c.moduleName = name
-	if c.moduleErr != nil {
-		return nil, c.moduleErr
-	}
-	return &api.MoveBytecode{}, nil
 }
 
 func (c *largePackagesTestClient) Account(_ aptos.AccountAddress, _ ...uint64) (aptos.AccountInfo, error) {
@@ -63,32 +50,12 @@ func TestDeployOrBindLargePackages(t *testing.T) {
 			require.NoError(t, expected.ParseStringRelaxed(tt.address))
 			require.Equal(t, expected, address)
 			require.Equal(t, expected, binding.Address)
-			require.Equal(t, expected, client.moduleAddr)
-			require.Equal(t, "large_packages", client.moduleName)
 		})
 	}
-	t.Run("missing testnet module does not deploy", func(t *testing.T) {
-		lookupErr := &aptos.HttpError{StatusCode: http.StatusNotFound, Body: []byte(`{"error_code":"module_not_found"}`)}
-		client := &largePackagesTestClient{chainID: 2, moduleErr: lookupErr, accountErr: deploymentErr}
-		_, _, _, err := DeployOrBindLargePackages(signer, client)
-		require.ErrorIs(t, err, lookupErr)
-	})
 	t.Run("localnet deploys publisher", func(t *testing.T) {
 		client := &largePackagesTestClient{chainID: 4, accountErr: deploymentErr}
 		_, _, _, err := DeployOrBindLargePackages(signer, client)
 		require.ErrorIs(t, err, deploymentErr)
-	})
-	t.Run("lookup failure does not deploy", func(t *testing.T) {
-		lookupErr := &aptos.HttpError{StatusCode: http.StatusInternalServerError}
-		client := &largePackagesTestClient{chainID: 2, moduleErr: lookupErr, accountErr: deploymentErr}
-		_, _, _, err := DeployOrBindLargePackages(signer, client)
-		require.ErrorIs(t, err, lookupErr)
-	})
-	t.Run("unrecognized 404 does not deploy", func(t *testing.T) {
-		lookupErr := &aptos.HttpError{StatusCode: http.StatusNotFound}
-		client := &largePackagesTestClient{chainID: 2, moduleErr: lookupErr, accountErr: deploymentErr}
-		_, _, _, err := DeployOrBindLargePackages(signer, client)
-		require.ErrorIs(t, err, lookupErr)
 	})
 }
 
