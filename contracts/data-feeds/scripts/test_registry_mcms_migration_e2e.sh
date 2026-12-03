@@ -5,7 +5,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 NODE_PORT="${APTOS_LOCAL_NODE_PORT:-18080}"
 FAUCET_PORT="${APTOS_LOCAL_FAUCET_PORT:-18081}"
-IMAGE="${APTOS_LOCAL_IMAGE:-ghcr.io/friedemannf/aptos-tools:aptos-node-v1.42.1}"
+# The official image is amd64-only, so use the arm64 fork on arm64 hosts.
+case "$(uname -m)" in
+  arm64 | aarch64)
+    DEFAULT_IMAGE="ghcr.io/friedemannf/aptos-tools:aptos-node-v1.42.1@sha256:65441942e2dc9765af3c597fc4287d8b30439d6b6aa6a02b1e5b7f8e1291f97f"
+    ;;
+  *)
+    DEFAULT_IMAGE="aptoslabs/tools:aptos-node-v1.42.1"
+    ;;
+esac
+IMAGE="${APTOS_LOCAL_IMAGE:-$DEFAULT_IMAGE}"
 CONTAINER="data-feeds-mcms-${RANDOM}-$$"
 LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/data-feeds-mcms.XXXXXX")"
 

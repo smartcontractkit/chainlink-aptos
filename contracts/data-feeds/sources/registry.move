@@ -924,8 +924,7 @@ module data_feeds::registry {
     }
 
     #[test_only]
-    public fun test_get_workflow_config()
-        : (vector<vector<u8>>, vector<vector<u8>>) acquires Registry {
+    public fun test_get_workflow_config(): (vector<vector<u8>>, vector<vector<u8>>) acquires Registry {
         let WorkflowConfig {
             allowed_workflow_owners,
             allowed_workflow_names
