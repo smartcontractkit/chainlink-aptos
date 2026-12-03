@@ -1,7 +1,11 @@
 package bind
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
@@ -97,29 +101,10 @@ func DeployPackageToObject(
 	// Chunking is needed
 
 	// Deploy (or bind, depending on the network) the LargePackages contract
-	// TODO this should only be done once
-	lpAddress, tx, lp, err := DeployOrBindLargePackages(auth, client)
+	// and make sure the staging area is empty.
+	lp, transactOpts, err := prepareLargePackagesDeploy(auth, client, options)
 	if err != nil {
 		return aptos.AccountAddress{}, nil, err
-	}
-	if tx != nil {
-		// tx will be nil if the contract has already been deployed
-		_, _ = client.WaitForTransaction(tx.Hash)
-	}
-
-	transactOpts := &TransactOpts{
-		Signer:       auth,
-		MaxGasAmount: extractMaxGasAmount(withDefaultDeployGas(options)),
-	}
-
-	// Check if staging area is empty and clear if it isn't
-	if _, err := client.AccountResource(auth.AccountAddress(), fmt.Sprintf("%s::large_packages::StagingArea", lpAddress.String())); err == nil {
-		// if there is no error that means the staging area is not empty
-		tx, err = lp.CleanupStagingArea(transactOpts)
-		if err != nil {
-			return aptos.AccountAddress{}, nil, fmt.Errorf("failed to clean up staging area: %w", err)
-		}
-		_, _ = client.WaitForTransaction(tx.Hash)
 	}
 
 	// As this will result in multiple transactions, which will in turn change the sequence number of the deployer account
@@ -138,16 +123,13 @@ func DeployPackageToObject(
 		return aptos.AccountAddress{}, nil, fmt.Errorf("failed to create chunks: %w", err)
 	}
 
-	for i := range len(chunks) - 1 {
-		tx, err = lp.StageCodeChunk(transactOpts, chunks[i].Metadata, chunks[i].CodeIndices, chunks[i].Chunks)
-		if err != nil {
-			return aptos.AccountAddress{}, nil, err
-		}
-		_, _ = client.WaitForTransaction(tx.Hash)
+	if err := stageChunks(lp, transactOpts, client, chunks[:len(chunks)-1]); err != nil {
+		return aptos.AccountAddress{}, nil, err
 	}
 
 	// The last chunk will actually publish the object code
-	tx, err = lp.StageCodeChunkAndPublishToObject(transactOpts, chunks[len(chunks)-1].Metadata, chunks[len(chunks)-1].CodeIndices, chunks[len(chunks)-1].Chunks)
+	lastChunk := chunks[len(chunks)-1]
+	tx, err := lp.StageCodeChunkAndPublishToObject(transactOpts, lastChunk.Metadata, lastChunk.CodeIndices, lastChunk.Chunks)
 	if err != nil {
 		return aptos.AccountAddress{}, nil, err
 	}
@@ -198,14 +180,44 @@ func UpgradePackageToObject(
 	// Chunking is needed
 
 	// Deploy (or bind, depending on the network) the LargePackages contract
-	// TODO this should only be done once
-	lpAddress, tx, lp, err := DeployOrBindLargePackages(auth, client)
+	// and make sure the staging area is empty.
+	lp, transactOpts, err := prepareLargePackagesDeploy(auth, client, options)
 	if err != nil {
 		return nil, err
 	}
+
+	if err := stageChunks(lp, transactOpts, client, chunks[:len(chunks)-1]); err != nil {
+		return nil, err
+	}
+
+	// The last chunk will actually publish the object code
+	lastChunk := chunks[len(chunks)-1]
+	tx, err := lp.StageCodeChunkAndUpgradeObjectCode(transactOpts, lastChunk.Metadata, lastChunk.CodeIndices, lastChunk.Chunks, objectAddress)
+	if err != nil {
+		return nil, err
+	}
+	return tx, nil
+}
+
+// prepareLargePackagesDeploy deploys (or binds, depending on the network) the
+// LargePackages contract and cleans up the deployer's staging area if it isn't
+// empty, confirming every transaction. It returns the bound contract and the
+// transact opts to use for the subsequent staging transactions.
+func prepareLargePackagesDeploy(
+	auth aptos.TransactionSigner,
+	client aptos.AptosRpcClient,
+	options []any,
+) (LargePackages, *TransactOpts, error) {
+	// TODO this should only be done once
+	lpAddress, tx, lp, err := DeployOrBindLargePackages(auth, client)
+	if err != nil {
+		return LargePackages{}, nil, err
+	}
 	if tx != nil {
 		// tx will be nil if the contract has already been deployed
-		_, _ = client.WaitForTransaction(tx.Hash)
+		if err := confirmTransaction(client, tx.Hash); err != nil {
+			return LargePackages{}, nil, fmt.Errorf("confirm large packages publisher deployment: %w", err)
+		}
 	}
 
 	transactOpts := &TransactOpts{
@@ -214,29 +226,67 @@ func UpgradePackageToObject(
 	}
 
 	// Check if staging area is empty and clear if it isn't
-	if _, err := client.AccountResource(auth.AccountAddress(), fmt.Sprintf("%s::large_packages::StagingArea", lpAddress.String())); err == nil {
+	_, err = client.AccountResource(auth.AccountAddress(), fmt.Sprintf("%s::large_packages::StagingArea", lpAddress.String()))
+	switch {
+	case err == nil:
 		// if there is no error that means the staging area is not empty
 		tx, err = lp.CleanupStagingArea(transactOpts)
 		if err != nil {
-			return nil, fmt.Errorf("failed to clean up staging area: %w", err)
+			return LargePackages{}, nil, fmt.Errorf("failed to clean up staging area: %w", err)
 		}
-		_, _ = client.WaitForTransaction(tx.Hash)
+		if err := confirmTransaction(client, tx.Hash); err != nil {
+			return LargePackages{}, nil, fmt.Errorf("confirm staging area cleanup: %w", err)
+		}
+	case !isAptosNotFound(err, "resource_not_found", "account_not_found"):
+		return LargePackages{}, nil, fmt.Errorf("check staging area: %w", err)
 	}
 
-	for i := range len(chunks) - 1 {
-		tx, err = lp.StageCodeChunk(transactOpts, chunks[i].Metadata, chunks[i].CodeIndices, chunks[i].Chunks)
+	return lp, transactOpts, nil
+}
+
+// stageChunks stages all but the last chunk of a chunked package deployment,
+// confirming each transaction. The last chunk is staged by the final
+// publish/upgrade call.
+func stageChunks(lp LargePackages, transactOpts *TransactOpts, client aptos.AptosRpcClient, chunks []ChunkedPayload) error {
+	for i, chunk := range chunks {
+		tx, err := lp.StageCodeChunk(transactOpts, chunk.Metadata, chunk.CodeIndices, chunk.Chunks)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		_, _ = client.WaitForTransaction(tx.Hash)
+		if err := confirmTransaction(client, tx.Hash); err != nil {
+			return fmt.Errorf("confirm staged code chunk %d: %w", i, err)
+		}
 	}
+	return nil
+}
 
-	// The last chunk will actually publish the object code
-	tx, err = lp.StageCodeChunkAndUpgradeObjectCode(transactOpts, chunks[len(chunks)-1].Metadata, chunks[len(chunks)-1].CodeIndices, chunks[len(chunks)-1].Chunks, objectAddress)
+// confirmTransaction waits for a transaction to be committed and returns an
+// error if it failed on-chain.
+func confirmTransaction(client aptos.AptosRpcClient, hash string) error {
+	tx, err := client.WaitForTransaction(hash)
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("transaction %s: %w", hash, err)
 	}
-	return tx, nil
+	if tx == nil {
+		return fmt.Errorf("transaction %s: no transaction returned", hash)
+	}
+	if !tx.Success {
+		return fmt.Errorf("transaction %s failed: %s", hash, tx.VmStatus)
+	}
+	return nil
+}
+
+// isAptosNotFound reports whether err is an Aptos API 404 with one of the
+// given error codes (e.g. "resource_not_found", "account_not_found").
+func isAptosNotFound(err error, codes ...string) bool {
+	var httpErr *aptos.HttpError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusNotFound {
+		return false
+	}
+	var body struct {
+		ErrorCode string `json:"error_code"`
+	}
+	return json.Unmarshal(httpErr.Body, &body) == nil && slices.Contains(codes, body.ErrorCode)
 }
 
 // DeployPackageToResourceAccount deploys a package to a new resource account
