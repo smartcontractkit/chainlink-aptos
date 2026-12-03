@@ -1,0 +1,50 @@
+name: Aptos - Data Feeds MCMS Migration
+
+on:
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - 'contracts/data-feeds/**'
+      - 'integration-tests/data_feeds/**'
+      - 'bindings/data_feeds/**'
+      - '.github/workflows/aptos-data-feeds-mcms.yml'
+  pull_request:
+    paths:
+      - 'contracts/data-feeds/**'
+      - 'integration-tests/data_feeds/**'
+      - 'bindings/data_feeds/**'
+      - '.github/workflows/aptos-data-feeds-mcms.yml'
+
+concurrency:
+  group: data-feeds-mcms-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Data Feeds MCMS migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out chainlink-aptos
+        uses: actions/checkout@v6
+        with:
+          # The test builds the baseline package from a pinned commit.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: integration-tests/go.mod
+
+      - name: Install Aptos CLI
+        uses: aptos-labs/actions/install-aptos-cli@528ef7ad9427a8c0720ea3eea790a9190d6e377d # 2026-04-09
+        with:
+          CLI_VERSION: 9.1.0
+
+      - name: Run Data Feeds MCMS migration test
+        run: contracts/data-feeds/scripts/test_registry_mcms_migration_e2e.sh

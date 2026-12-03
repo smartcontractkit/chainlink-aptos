@@ -42,6 +42,10 @@ var FunctionInfo = bind.MustParseFunctionInfo(
 	module_router.FunctionInfo,
 )
 
+// Compile builds the Data Feeds package with the given named addresses.
+//
+// The signature requires the Data Feeds address and the MCMS address. Update
+// downstream callers in the same release.
 func Compile(
 	address aptos.AccountAddress,
 	ownerAddress aptos.AccountAddress,
@@ -73,7 +77,10 @@ func Bind(address aptos.AccountAddress, client aptos.AptosRpcClient) DataFeeds {
 }
 
 // DeployToObject deploys the Data Feeds contract to a new named object.
-// The resulting address will be calculated using the deployer's account address and the next sequence number
+// The resulting address will be calculated using the deployer's account address and the next sequence number.
+//
+// The signature requires the MCMS address and registration flag. Update
+// downstream callers in the same release.
 func DeployToObject(
 	auth aptos.TransactionSigner,
 	client aptos.AptosRpcClient,

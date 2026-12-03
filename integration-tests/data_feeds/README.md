@@ -13,8 +13,7 @@ account profile or connect to a public network.
 
 The default ports are 18080 (node) and 18081 (faucet). Set
 `APTOS_LOCAL_NODE_PORT` and `APTOS_LOCAL_FAUCET_PORT` to use other ports.
-Set `APTOS_LOCAL_IMAGE` to test another Aptos node image. The default image is
-`ghcr.io/friedemannf/aptos-tools:aptos-node-v1.42.1`.
+Set `APTOS_LOCAL_IMAGE` to test another Aptos node image.
 
 The test builds the pre-MCMS Data Feeds package from commit
 `c0b9fb2dd3aa17e0d099dda64d18cc109d46aceb`. This baseline already supports
@@ -38,8 +37,11 @@ MCMS uses a one-signer bypasser configuration in this local test. This exercises
 signature checks, Merkle proofs, timelock bypass dispatch, and contract callbacks.
 It does not test a production signer quorum or a scheduled proposal delay.
 
-The report fixtures come from
-`contracts/data-feeds/scripts/test_registry_migration_e2e.sh`.
+The test uses `#[test_only]` dispatch helpers in `platform::forwarder` and
+`platform_secondary::forwarder`. They are not part of the deployed Forwarder
+bytecode.
+
+The report fixtures are in `testdata/reports.json`.
 
 To use an existing local node:
 
@@ -53,3 +55,18 @@ CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeo
 
 The test accepts loopback URLs only. Without `DATA_FEEDS_MCMS_E2E=1`, it skips
 the migration.
+
+## Production notes
+
+- Compile the upgrade with `mcms_register_entrypoints=0x1`. The new module
+  initializer runs once. If the upgrade uses `0x0`, the entrypoints are not
+  registered, and a later upgrade cannot register them without adding another
+  module.
+- MCMS must be deployed at the address used for the `mcms` named address before
+  the Data Feeds upgrade. This also applies to fresh deployments on new
+  networks.
+- This test covers the in-place upgrade path. It does not cover a fresh
+  deployment with registration enabled. Verify that path manually on a new
+  network.
+- `bindings/data_feeds.Compile` and `DeployToObject` changed signature. Update
+  downstream callers before the binding update is released.
