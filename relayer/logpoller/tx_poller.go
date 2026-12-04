@@ -159,7 +159,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 		eventKey  = "ExecutionStateChanged"
 	)
 
-	sequenceNumber, err := l.dbStore.GetTransmitterSequenceNum(ctx, transmitter.String())
+	sequenceNumber, err := l.txStore.GetTransmitterSequenceNum(ctx, transmitter.String())
 	if err != nil {
 		return 0, fmt.Errorf("failed to get transmitter sequence: %w", err)
 	}
@@ -206,13 +206,18 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 		}
 
 		var records []db.EventRecord
+		// The cursor advances only past transactions this batch fully handled:
+		// every parsed transaction is accounted for, and any later failure
+		// returns before the cursor is persisted.
+		nextSequenceNumber := sequenceNumber
 		for _, txn := range txns {
 			userTxn, err := txn.UserTransaction()
 			if err != nil {
 				l.lggr.Errorw("Failed to get user transaction",
 					"transmitter", transmitter.String(), "error", err)
-				continue
+				return totalProcessed, fmt.Errorf("failed to get user transaction: %w", err)
 			}
+			nextSequenceNumber = userTxn.SequenceNumber + 1
 
 			// Skip successful transactions - we only care about failures
 			if userTxn.Success {
@@ -236,7 +241,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			if !ok {
 				l.lggr.Errorw("Failed to cast payload to EntryFunction",
 					"transmitter", transmitter.String(), "sequenceNumber", userTxn.SequenceNumber)
-				continue
+				return totalProcessed, fmt.Errorf("failed to cast payload to EntryFunction for sequence %d", userTxn.SequenceNumber)
 			}
 
 			// Check if this transaction is calling the expected function
@@ -259,7 +264,8 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 				l.lggr.Errorw("Unexpected number of arguments in transaction",
 					"transmitter", transmitter.String(), "sequenceNumber", userTxn.SequenceNumber,
 					"expected", 2, "got", len(entryFunc.Arguments))
-				continue
+				return totalProcessed, fmt.Errorf("unexpected number of arguments for sequence %d: expected 2, got %d",
+					userTxn.SequenceNumber, len(entryFunc.Arguments))
 			}
 
 			// Get the report from arguments
@@ -267,21 +273,21 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			if !ok {
 				l.lggr.Errorw("Expected report to be a hex string", "transmitter", transmitter.String(),
 					"sequenceNumber", userTxn.SequenceNumber)
-				continue
+				return totalProcessed, fmt.Errorf("report argument is not a hex string for sequence %d", userTxn.SequenceNumber)
 			}
 
 			report, err := utils.DecodeHexRelaxed(reportStr)
 			if err != nil {
 				l.lggr.Errorw("failed to decode report hex", "transmitter", transmitter.String(),
 					"sequenceNumber", userTxn.SequenceNumber)
-				continue
+				return totalProcessed, fmt.Errorf("failed to decode report hex: %w", err)
 			}
 
 			execReport, err := crutils.DeserializeExecutionReport(report)
 			if err != nil {
 				l.lggr.Errorw("Failed to deserialize execution report",
 					"transmitter", transmitter.String(), "sequenceNumber", userTxn.SequenceNumber, "error", err)
-				continue
+				return totalProcessed, fmt.Errorf("failed to deserialize execution report: %w", err)
 			}
 
 			// Get source chain config
@@ -290,13 +296,13 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			if err != nil {
 				l.lggr.Errorw("Failed to get source chain config",
 					"transmitter", transmitter.String(), "sourceChainSelector", sourceChainSelector, "error", err)
-				continue
+				return totalProcessed, fmt.Errorf("failed to get source chain config: %w", err)
 			}
 
 			if sourceChainConfig == nil {
 				l.lggr.Debugw("No source chain config found for selector",
 					"transmitter", transmitter.String(), "sourceChainSelector", sourceChainSelector)
-				continue
+				return totalProcessed, fmt.Errorf("no source chain config for selector %d", sourceChainSelector)
 			}
 
 			// Calculate message hash
@@ -305,7 +311,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			if err != nil {
 				l.lggr.Errorw("Failed to calculate message hash",
 					"transmitter", transmitter.String(), "sequenceNumber", userTxn.SequenceNumber, "error", err)
-				continue
+				return totalProcessed, fmt.Errorf("failed to calculate message hash: %w", err)
 			}
 
 			// Create synthetic ExecutionStateChanged event
@@ -320,13 +326,13 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			head, err := l.getBlockHead(userTxn.Version)
 			if err != nil {
 				l.lggr.Errorw("Failed to fetch block metadata", "version", userTxn.Version, "error", err)
-				continue
+				return totalProcessed, fmt.Errorf("failed to fetch block metadata: %w", err)
 			}
 
 			if eventConfig.EventFieldRenames != nil {
 				if err := crutils.RenameMapFields(executionStateChanged, eventConfig.EventFieldRenames); err != nil {
 					l.lggr.Errorw("Failed to rename synthetic event fields", "error", err)
-					continue
+					return totalProcessed, fmt.Errorf("failed to rename synthetic event fields: %w", err)
 				}
 			}
 
@@ -348,7 +354,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 		}
 
 		if len(records) > 0 {
-			if err := l.dbStore.InsertEvents(ctx, records); err != nil {
+			if err := l.txStore.InsertEvents(ctx, records); err != nil {
 				l.lggr.Errorw("Failed to insert synthetic ExecutionStateChanged events", "error", err)
 				return totalProcessed, fmt.Errorf("failed to insert events: %w", err)
 			}
@@ -360,20 +366,19 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 		}
 
 		// Update sequence number for this transmitter
-		if len(txns) > 0 {
-			newSequenceNumber := sequenceNumber + uint64(len(txns))
-			if err := l.dbStore.UpdateTransmitterSequence(ctx, transmitter.String(), newSequenceNumber); err != nil {
+		if nextSequenceNumber > sequenceNumber {
+			if err := l.txStore.UpdateTransmitterSequence(ctx, transmitter.String(), nextSequenceNumber); err != nil {
 				l.lggr.Errorw("Failed to update transmitter sequence in database",
 					"transmitter", transmitter.String(),
 					"oldSequence", sequenceNumber,
-					"newSequence", newSequenceNumber,
+					"newSequence", nextSequenceNumber,
 					"error", err)
-			} else {
-				l.lggr.Debugw("Updated transmitter sequence in database",
-					"transmitter", transmitter.String(),
-					"oldSequence", sequenceNumber,
-					"newSequence", newSequenceNumber)
+				return totalProcessed, fmt.Errorf("failed to update transmitter sequence: %w", err)
 			}
+			l.lggr.Debugw("Updated transmitter sequence in database",
+				"transmitter", transmitter.String(),
+				"oldSequence", sequenceNumber,
+				"newSequence", nextSequenceNumber)
 		}
 
 		elapsed := time.Since(start)
@@ -458,7 +463,7 @@ func (l *AptosLogPoller) getSourceChainConfig(ctx context.Context, sourceChainSe
 		),
 	}
 
-	events, err := l.dbStore.QueryEvents(
+	events, err := l.txStore.QueryEvents(
 		ctx,
 		eventAccountAddress.String(),
 		eventHandle,
