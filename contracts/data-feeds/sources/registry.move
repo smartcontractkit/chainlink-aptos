@@ -671,6 +671,8 @@ module data_feeds::registry {
     }
 
     // Getters
+    #[deprecated]
+    /// @deprecated Use `router::get_benchmarks` instead.
     public fun get_benchmarks(
         authority: &signer, feed_ids: vector<vector<u8>>
     ): vector<Benchmark> acquires Registry {
