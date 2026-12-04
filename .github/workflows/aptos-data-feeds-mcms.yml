@@ -32,9 +32,6 @@ jobs:
     steps:
       - name: Check out chainlink-aptos
         uses: actions/checkout@v6
-        with:
-          # The test builds the baseline package from a pinned commit.
-          fetch-depth: 0
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -47,4 +44,8 @@ jobs:
           CLI_VERSION: 9.1.0
 
       - name: Run Data Feeds MCMS migration test
-        run: contracts/data-feeds/scripts/test_registry_mcms_migration_e2e.sh
+        working-directory: integration-tests
+        env:
+          DATA_FEEDS_MCMS_E2E: "1"
+          CGO_ENABLED: "0"
+        run: go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m

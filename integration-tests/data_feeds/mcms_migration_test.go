@@ -1,13 +1,15 @@
 package data_feeds_test
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +33,7 @@ import (
 	"github.com/smartcontractkit/chainlink-aptos/bindings/mcms"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/platform"
 	secondary "github.com/smartcontractkit/chainlink-aptos/bindings/platform_secondary"
+	"github.com/smartcontractkit/chainlink-aptos/contracts"
 )
 
 type migrationTest struct {
@@ -109,51 +112,89 @@ func (h *migrationTest) proposal(module bind.ModuleInformation, function string,
 	}
 }
 
-func command(t *testing.T, dir, name string, args ...string) []byte {
+func command(t *testing.T, name string, args ...string) []byte {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), name, args...)
-	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s %v\n%s", name, args, out)
 	return out
 }
 
-func compileBaseline(t *testing.T, root, ref string, address aptos.AccountAddress, named map[string]aptos.AccountAddress) compile.CompiledPackage {
+func localNodeReady(client *http.Client, url string) bool {
+	response, err := client.Get(url)
+	if err != nil {
+		return false
+	}
+	defer response.Body.Close()
+	return response.StatusCode < http.StatusBadRequest
+}
+
+func availablePort(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	files := []string{"Move.toml", "sources/registry.move", "sources/router.move", "sources/migration_helper.move"}
-	for _, file := range files {
-		data := command(t, root, "git", "show", ref+":contracts/data-feeds/"+file)
-		if file == "Move.toml" {
-			data = bytes.ReplaceAll(data, []byte("local = \"../"), []byte("local = \""+filepath.Join(root, "contracts")+"/"))
-		}
-		target := filepath.Join(dir, file)
-		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0755))
-		require.NoError(t, os.WriteFile(target, data, 0600))
-	}
-	names := []string{"data_feeds=" + address.StringLong()}
-	for name, value := range named {
-		if !strings.HasPrefix(name, "mcms") {
-			names = append(names, name+"="+value.StringLong())
-		}
-	}
-	payload := filepath.Join(dir, "payload.json")
-	command(t, dir, "aptos", "move", "build-publish-payload", "--package-dir", dir, "--named-addresses", strings.Join(names, ","), "--json-output-file", payload, "--skip-fetch-latest-git-deps", "--assume-yes")
-	data, err := os.ReadFile(payload)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	var parsed struct {
-		Args []struct{ Value json.RawMessage }
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+	return strconv.Itoa(port)
+}
+
+func startLocalNode(t *testing.T) (string, string) {
+	t.Helper()
+	nodePort := os.Getenv("APTOS_LOCAL_NODE_PORT")
+	if nodePort == "" {
+		nodePort = availablePort(t)
 	}
-	require.NoError(t, json.Unmarshal(data, &parsed))
-	var metadata string
-	var code []string
-	require.NoError(t, json.Unmarshal(parsed.Args[0].Value, &metadata))
-	require.NoError(t, json.Unmarshal(parsed.Args[1].Value, &code))
-	output := compile.CompiledPackage{Metadata: decode(t, metadata)}
-	for _, c := range code {
-		output.Bytecode = append(output.Bytecode, decode(t, c))
+	faucetPort := os.Getenv("APTOS_LOCAL_FAUCET_PORT")
+	if faucetPort == "" {
+		faucetPort = availablePort(t)
 	}
-	return output
+	image := os.Getenv("APTOS_LOCAL_IMAGE")
+	if image == "" {
+		image = "aptoslabs/tools:aptos-node-v1.42.1"
+		if runtime.GOARCH == "arm64" {
+			image = "ghcr.io/friedemannf/aptos-tools:aptos-node-v1.42.1@sha256:65441942e2dc9765af3c597fc4287d8b30439d6b6aa6a02b1e5b7f8e1291f97f"
+		}
+	}
+	container := fmt.Sprintf("data-feeds-mcms-%d-%d", os.Getpid(), time.Now().UnixNano())
+	t.Cleanup(func() {
+		if t.Failed() {
+			logs, err := exec.Command("docker", "logs", container).CombinedOutput()
+			if err != nil {
+				t.Logf("Failed to read local node logs: %v\n%s", err, logs)
+			} else {
+				t.Logf("Local node logs:\n%s", logs)
+			}
+		}
+		output, err := exec.Command("docker", "rm", "-f", container).CombinedOutput()
+		if err != nil {
+			t.Logf("Failed to remove local node container: %v\n%s", err, output)
+		}
+	})
+	command(t, "docker", "run", "-d", "--name", container,
+		"-p", "127.0.0.1:"+nodePort+":8080",
+		"-p", "127.0.0.1:"+faucetPort+":8081",
+		image, "aptos", "node", "run-local-testnet", "--with-faucet", "--no-txn-stream", "--assume-yes")
+
+	nodeURL := "http://127.0.0.1:" + nodePort + "/v1"
+	faucetURL := "http://127.0.0.1:" + faucetPort
+	httpClient := &http.Client{Timeout: 2 * time.Second}
+	for attempt := 0; attempt < 180; attempt++ {
+		if localNodeReady(httpClient, nodeURL) && localNodeReady(httpClient, faucetURL+"/") {
+			t.Logf("Local Aptos node ready at %s", nodeURL)
+			return nodeURL, faucetURL
+		}
+		running, err := exec.CommandContext(t.Context(), "docker", "inspect", "-f", "{{.State.Running}}", container).CombinedOutput()
+		if err == nil && strings.TrimSpace(string(running)) != "true" {
+			t.Fatalf("Local Aptos node container stopped: %s", running)
+		}
+		select {
+		case <-t.Context().Done():
+			require.NoError(t, t.Context().Err())
+		case <-time.After(time.Second):
+		}
+	}
+	t.Fatal("Local Aptos node or faucet did not become ready")
+	return "", ""
 }
 
 func decode(t *testing.T, value string) []byte {
@@ -184,19 +225,13 @@ func TestMCMSMigration(t *testing.T) {
 	if os.Getenv("DATA_FEEDS_MCMS_E2E") != "1" {
 		t.Skip("Set DATA_FEEDS_MCMS_E2E=1 to run against a local node")
 	}
-	root := strings.TrimSpace(string(command(t, "", "git", "rev-parse", "--show-toplevel")))
-	ref := os.Getenv("DATA_FEEDS_BASELINE_REF")
-	if ref == "" {
-		ref = "c0b9fb2dd3aa17e0d099dda64d18cc109d46aceb"
-	}
-	t.Logf("Pre-MCMS baseline: %s", ref)
 	nodeURL := os.Getenv("APTOS_LOCAL_NODE_URL")
-	if nodeURL == "" {
-		nodeURL = "http://127.0.0.1:18080/v1"
-	}
 	faucetURL := os.Getenv("APTOS_LOCAL_FAUCET_URL")
-	if faucetURL == "" {
-		faucetURL = "http://127.0.0.1:18081"
+	if nodeURL == "" && faucetURL == "" {
+		nodeURL, faucetURL = startLocalNode(t)
+	} else {
+		require.NotEmpty(t, nodeURL, "Set both APTOS_LOCAL_NODE_URL and APTOS_LOCAL_FAUCET_URL")
+		require.NotEmpty(t, faucetURL, "Set both APTOS_LOCAL_NODE_URL and APTOS_LOCAL_FAUCET_URL")
 	}
 	require.True(t, strings.HasPrefix(nodeURL, "http://127.0.0.1:"), "Use a loopback node for this test")
 	require.True(t, strings.HasPrefix(faucetURL, "http://127.0.0.1:"), "Use a loopback faucet for this test")
@@ -260,8 +295,14 @@ func TestMCMSMigration(t *testing.T) {
 	seqBytes, err := bcs.SerializeU64(seq + 1)
 	require.NoError(t, err)
 	address := account.Address.NamedObjectAddress(append(seed, seqBytes...))
-	named := map[string]aptos.AccountAddress{"owner": account.Address, "platform": first, "owner_secondary": account.Address, "platform_secondary": second, "mcms": mcmsAddress, "mcms_register_entrypoints": aptos.AccountOne}
-	baseline := compileBaseline(t, root, ref, address, named)
+	baseline, err := compile.CompilePackage(contracts.DataFeedsPreMigration, map[string]aptos.AccountAddress{
+		"data_feeds":         address,
+		"owner":              account.Address,
+		"platform":           first,
+		"owner_secondary":    account.Address,
+		"platform_secondary": second,
+	})
+	require.NoError(t, err)
 	h.wait(h.submit(aptos.AccountOne, "object_code_deployment", "publish", nil, encodeBytes(t, baseline.Metadata), encodeCode(t, baseline.Bytecode)))
 	feeds := df.Bind(address, client)
 	feedID := decode(t, text("FEED_ID_1"))

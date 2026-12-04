@@ -1,29 +1,48 @@
 # Data Feeds MCMS migration test
 
+The Go test starts with the pre-MCMS package in
+`contracts/data-feeds/legacy/data-feeds-pre-migration`. It deploys that package,
+upgrades it to the current package, and tests the complete MCMS migration.
+
+## Run with an isolated local node
+
+Prerequisites: Docker, the Aptos CLI, and Go. Start the Docker engine before the
+test. The test starts an Aptos local node and faucet, then removes the container
+on exit. It does not use an Aptos account profile or connect to a public network.
+
 Run from the repository root:
 
 ```sh
-contracts/data-feeds/scripts/test_registry_mcms_migration_e2e.sh
+cd integration-tests
+DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds \
+  -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
 ```
 
-The script needs Docker, the Aptos CLI, Go, curl, and Git. It starts an isolated
-Aptos local node and faucet, then removes that container on exit. It keeps the
-node log in the temporary directory printed at exit. It does not use an Aptos
-account profile or connect to a public network.
+The test selects available host ports. Set `APTOS_LOCAL_NODE_PORT` and
+`APTOS_LOCAL_FAUCET_PORT` to use fixed ports. Set `APTOS_LOCAL_IMAGE` to test
+another Aptos node image. On failure, the test prints the node logs.
 
-The default ports are 18080 (node) and 18081 (faucet). Set
-`APTOS_LOCAL_NODE_PORT` and `APTOS_LOCAL_FAUCET_PORT` to use other ports.
-Set `APTOS_LOCAL_IMAGE` to test another Aptos node image.
+## Run against an existing local node
 
-The test builds the pre-MCMS Data Feeds package from commit
-`c0b9fb2dd3aa17e0d099dda64d18cc109d46aceb`. This baseline already supports
-both Forwarders. The commit must be present in the local Git clone. Set
-`DATA_FEEDS_BASELINE_REF` to test another compatible baseline.
+Set both URLs to use an existing node instead of starting a container:
+
+```sh
+cd integration-tests
+DATA_FEEDS_MCMS_E2E=1 \
+APTOS_LOCAL_NODE_URL=http://127.0.0.1:18080/v1 \
+APTOS_LOCAL_FAUCET_URL=http://127.0.0.1:18081 \
+CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
+```
+
+The test accepts loopback URLs only. Without `DATA_FEEDS_MCMS_E2E=1`, it skips
+the migration. The test does not remove a node that was started separately.
+
+## Coverage
 
 The test checks:
 
 - MCMS deployment and self-ownership through a signed proposal.
-- A signed Forwarder report before the upgrade.
+- Deployment of the legacy Data Feeds package and a signed Forwarder report.
 - An in-place upgrade to the current Data Feeds package with registration enabled.
 - Preservation of feed data and automatic registration from the new initializer.
 - Registry and Router ownership acceptance through signed MCMS proposals.
@@ -39,22 +58,7 @@ It does not test a production signer quorum or a scheduled proposal delay.
 
 The test uses `#[test_only]` dispatch helpers in `platform::forwarder` and
 `platform_secondary::forwarder`. They are not part of the deployed Forwarder
-bytecode.
-
-The report fixtures are in `testdata/reports.json`.
-
-To use an existing local node:
-
-```sh
-cd integration-tests
-DATA_FEEDS_MCMS_E2E=1 \
-APTOS_LOCAL_NODE_URL=http://127.0.0.1:18080/v1 \
-APTOS_LOCAL_FAUCET_URL=http://127.0.0.1:18081 \
-CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
-```
-
-The test accepts loopback URLs only. Without `DATA_FEEDS_MCMS_E2E=1`, it skips
-the migration.
+bytecode. The report fixtures are in `testdata/reports.json`.
 
 ## Production notes
 
@@ -63,8 +67,7 @@ the migration.
   registered, and a later upgrade cannot register them without adding another
   module.
 - MCMS must be deployed at the address used for the `mcms` named address before
-  the Data Feeds upgrade. This also applies to fresh deployments on new
-  networks.
+  the Data Feeds upgrade. This also applies to fresh deployments on new networks.
 - This test covers the in-place upgrade path. It does not cover a fresh
   deployment with registration enabled. Verify that path manually on a new
   network.

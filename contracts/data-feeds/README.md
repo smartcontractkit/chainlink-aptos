@@ -6,7 +6,7 @@ The Registry receives and stores offchain reports from the Platform Forwader con
 
 The Registry contract also contains a `get_feeds` view function to allow retrieval of all feed configs and latest reports, without the use of the Router contract.
 
-The `legacy` folder contains the previous version of the `data-feeds` contract folder. It is retained for reference.
+The `legacy` folder contains the pre-MCMS version of the `data-feeds` contract folder. The Go migration test deploys this package before testing the upgrade.
 
 ## Why the `platform_secondary` folder exists
 
@@ -23,10 +23,11 @@ This workaround allows the project to compile and function correctly while await
 
 ## Integration tests
 
-The Data Feeds MCMS migration test runs against an isolated Aptos local node:
+The Data Feeds MCMS migration test starts with the legacy contract and runs against an isolated Aptos local node:
 
 ```bash
-contracts/data-feeds/scripts/test_registry_mcms_migration_e2e.sh
+cd integration-tests
+DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
 ```
 
 See `integration-tests/data_feeds/README.md` for prerequisites and coverage.
