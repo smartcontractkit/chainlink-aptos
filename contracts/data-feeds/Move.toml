@@ -9,6 +9,10 @@ owner = "_"
 platform = "_"
 platform_secondary = "_"
 owner_secondary = "_"
+mcms = "_"
+# Required by the MCMS dependency; 0x0 keeps its resource-account init path disabled.
+mcms_owner = "0x0"
+mcms_register_entrypoints = "_"
 
 [dev-addresses]
 data_feeds = "0x100"
@@ -16,10 +20,13 @@ owner = "0xcafe"
 platform = "0xbaba"
 platform_secondary = "0x200"
 owner_secondary = "0x22"
+mcms = "0x4000"
+mcms_register_entrypoints = "0x4001"
 
 [dependencies]
 AptosFramework = { git = "https://github.com/aptos-labs/aptos-core.git", rev = "16beac69835f3a71564c96164a606a23f259099a", subdir = "aptos-move/framework/aptos-framework" }
 ChainlinkPlatform = { local = "../platform" }
 ChainlinkPlatformSecondary = { local = "../platform_secondary" }
+ChainlinkManyChainMultisig = { local = "../mcms/mcms" }
 
 [dev-dependencies]
