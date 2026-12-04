@@ -313,6 +313,9 @@ func serializeArg(argVal any, argType aptos.TypeTag, serializer *bcs.Serializer)
 		}
 	case aptos.TypeTagU128:
 		if v, ok := argVal.(*big.Int); ok {
+			if v.Sign() < 0 || v.BitLen() > 128 {
+				return fmt.Errorf("value out of range for u128: %s", v)
+			}
 			serializer.U128(*v)
 			if err := serializer.Error(); err != nil {
 				return err
@@ -345,6 +348,9 @@ func serializeArg(argVal any, argType aptos.TypeTag, serializer *bcs.Serializer)
 		}
 		if v, ok := argVal.(string); ok {
 			if big, ok := big.NewInt(0).SetString(v, 10); ok {
+				if big.Sign() < 0 || big.BitLen() > 128 {
+					return fmt.Errorf("value out of range for u128: %s", v)
+				}
 				serializer.U128(*big)
 				if err := serializer.Error(); err != nil {
 					return err
@@ -354,6 +360,9 @@ func serializeArg(argVal any, argType aptos.TypeTag, serializer *bcs.Serializer)
 		}
 	case aptos.TypeTagU256:
 		if v, ok := argVal.(*big.Int); ok {
+			if v.Sign() < 0 || v.BitLen() > 256 {
+				return fmt.Errorf("value out of range for u256: %s", v)
+			}
 			serializer.U256(*v)
 			if err := serializer.Error(); err != nil {
 				return err
@@ -386,6 +395,9 @@ func serializeArg(argVal any, argType aptos.TypeTag, serializer *bcs.Serializer)
 		}
 		if v, ok := argVal.(string); ok {
 			if big, ok := big.NewInt(0).SetString(v, 10); ok {
+				if big.Sign() < 0 || big.BitLen() > 256 {
+					return fmt.Errorf("value out of range for u256: %s", v)
+				}
 				serializer.U256(*big)
 				if err := serializer.Error(); err != nil {
 					return err
