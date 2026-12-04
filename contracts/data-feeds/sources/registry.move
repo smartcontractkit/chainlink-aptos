@@ -707,6 +707,9 @@ module data_feeds::registry {
         )
     }
 
+    #[deprecated]
+    /// @deprecated Report bytes are no longer stored. Use `router::get_benchmarks`
+    /// for benchmark values and timestamps, or `get_feeds` for complete feed state.
     public fun get_reports(
         authority: &signer, feed_ids: vector<vector<u8>>
     ): vector<Report> acquires Registry {
