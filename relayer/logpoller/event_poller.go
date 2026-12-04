@@ -606,6 +606,9 @@ func (l *AptosLogPoller) computeEventAccountAddress(boundAddress aptos.AccountAd
 		if err != nil {
 			return eventAccountAddress, fmt.Errorf("failed to call view function: %+w", err)
 		}
+		if len(data) != 1 {
+			return eventAccountAddress, fmt.Errorf("view function %s returned %d values, expected 1", cacheKey, len(data))
+		}
 
 		err = codec.DecodeAptosJsonValue(data[0], &eventAccountAddress)
 		if err != nil {

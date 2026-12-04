@@ -12,6 +12,7 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk/api"
 	"github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
@@ -800,4 +801,37 @@ func TestSyncEvent_TwoHandlesSameField_WarningNotClobbered(t *testing.T) {
 	assert.Equal(t, 1.0, prom.PrunedWarningActiveValue(lpA.chainInfo, handleA, sharedField),
 		"handle A warning gauge must NOT be clobbered by handle B — they share eventFieldName "+
 			"but have different eventHandles; the paging signal for A must stay raised while A is pruned")
+}
+
+// TestComputeEventAccountAddress_RejectsMalformedViewResponse verifies that a view
+// response that is not exactly one value returns an error instead of panicking on data[0].
+func TestComputeEventAccountAddress_RejectsMalformedViewResponse(t *testing.T) {
+	t.Parallel()
+
+	addr := boundAddr(t, "0x1")
+	eventConfig := &config.ChainReaderEvent{
+		EventHandleStructName: "TestHandle",
+		EventHandleFieldName:  "my_events",
+		EventAccountAddress:   "test::get_event_address",
+	}
+
+	tests := []struct {
+		name string
+		data []any
+	}{
+		{name: "empty response", data: []any{}},
+		{name: "two elements", data: []any{"0x1", "0x2"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rpc := mocks.NewAptosRpcClient(t)
+			lp := buildPoller(t, rpc, &fakeEventStore{})
+			rpc.On("View", mock.Anything).Return(tc.data, nil).Once()
+
+			_, err := lp.computeEventAccountAddress(addr, eventConfig)
+			require.Error(t, err)
+		})
+	}
 }
