@@ -31,12 +31,7 @@ module data_feeds::mcms_test {
         mcms_registry::init_module_for_testing(mcms);
         mcms_account::init_module_for_testing(mcms);
 
-        if (@mcms_register_entrypoints == @0x1) {
-            data_feeds::mcms_migration::test_init_module(publisher);
-        } else {
-            registry::test_register_mcms_entrypoint(publisher);
-            router::test_register_mcms_entrypoint(publisher);
-        };
+        data_feeds::mcms_migration::test_init_module(publisher, @0x1);
 
         let mcms_owner =
             mcms_registry::get_preexisting_code_object_owner_address(@data_feeds);

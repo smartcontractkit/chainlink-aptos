@@ -43,9 +43,7 @@ var FunctionInfo = bind.MustParseFunctionInfo(
 )
 
 // Compile builds the Data Feeds package with the given named addresses.
-//
-// The signature requires the Data Feeds address and the MCMS address. Update
-// downstream callers in the same release.
+// MCMS entrypoint registration is required when the package is initialized.
 func Compile(
 	address aptos.AccountAddress,
 	ownerAddress aptos.AccountAddress,
@@ -53,7 +51,6 @@ func Compile(
 	ownerSecondaryAddress aptos.AccountAddress,
 	platformSecondaryAddress aptos.AccountAddress,
 	mcmsAddress aptos.AccountAddress,
-	registerMCMSEntrypoints bool,
 ) (compile.CompiledPackage, error) {
 	namedAddresses := dataFeedsNamedAddresses(
 		ownerAddress,
@@ -61,7 +58,6 @@ func Compile(
 		ownerSecondaryAddress,
 		platformSecondaryAddress,
 		mcmsAddress,
-		registerMCMSEntrypoints,
 	)
 	namedAddresses["data_feeds"] = address
 	// Compile using CLI
@@ -78,9 +74,7 @@ func Bind(address aptos.AccountAddress, client aptos.AptosRpcClient) DataFeeds {
 
 // DeployToObject deploys the Data Feeds contract to a new named object.
 // The resulting address will be calculated using the deployer's account address and the next sequence number.
-//
-// The signature requires the MCMS address and registration flag. Update
-// downstream callers in the same release.
+// MCMS entrypoint registration is required when the package is initialized.
 func DeployToObject(
 	auth aptos.TransactionSigner,
 	client aptos.AptosRpcClient,
@@ -89,7 +83,6 @@ func DeployToObject(
 	ownerSecondaryAddress aptos.AccountAddress,
 	platformSecondaryAddress aptos.AccountAddress,
 	mcmsAddress aptos.AccountAddress,
-	registerMCMSEntrypoints bool,
 ) (aptos.AccountAddress, *api.PendingTransaction, DataFeeds, error) {
 	namedAddresses := dataFeedsNamedAddresses(
 		ownerAddress,
@@ -97,7 +90,6 @@ func DeployToObject(
 		ownerSecondaryAddress,
 		platformSecondaryAddress,
 		mcmsAddress,
-		registerMCMSEntrypoints,
 	)
 	address, tx, err := bind.DeployPackageToObject(auth, client, contracts.DataFeeds, namedAddresses)
 	if err != nil {
@@ -112,18 +104,13 @@ func dataFeedsNamedAddresses(
 	ownerSecondaryAddress aptos.AccountAddress,
 	platformSecondaryAddress aptos.AccountAddress,
 	mcmsAddress aptos.AccountAddress,
-	registerMCMSEntrypoints bool,
 ) map[string]aptos.AccountAddress {
-	namedAddresses := map[string]aptos.AccountAddress{
+	return map[string]aptos.AccountAddress{
 		"owner":                     ownerAddress,
 		"platform":                  platformAddress,
 		"owner_secondary":           ownerSecondaryAddress,
 		"platform_secondary":        platformSecondaryAddress,
 		"mcms":                      mcmsAddress,
-		"mcms_register_entrypoints": aptos.AccountZero,
+		"mcms_register_entrypoints": aptos.AccountOne,
 	}
-	if registerMCMSEntrypoints {
-		namedAddresses["mcms_register_entrypoints"] = aptos.AccountOne
-	}
-	return namedAddresses
 }

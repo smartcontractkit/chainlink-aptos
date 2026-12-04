@@ -62,10 +62,9 @@ bytecode. The report fixtures are in `testdata/reports.json`.
 
 ## Production notes
 
-- Compile the upgrade with `mcms_register_entrypoints=0x1`. The new module
-  initializer runs once. If the upgrade uses `0x0`, the entrypoints are not
-  registered, and a later upgrade cannot register them without adding another
-  module.
+- Compile the upgrade with `mcms_register_entrypoints=0x1`. The initializer
+  rejects every other value, including `0x0`. If the upgrade aborts, fix the flag
+  and retry. After a successful upgrade, the initializer does not run again.
 - MCMS must be deployed at the address used for the `mcms` named address before
   the Data Feeds upgrade. This also applies to fresh deployments on new networks.
 - This test covers the in-place upgrade path. It does not cover a fresh

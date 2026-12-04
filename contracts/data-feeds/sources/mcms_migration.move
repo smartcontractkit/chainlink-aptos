@@ -16,23 +16,27 @@ module data_feeds::mcms_migration {
     const EINVALID_REGISTER_FLAG: u64 = 2;
 
     fun init_module(publisher: &signer) {
+        initialize(publisher, @mcms_register_entrypoints);
+    }
+
+    fun initialize(publisher: &signer, register_entrypoints: address) {
         assert!(
             signer::address_of(publisher) == @data_feeds,
             error::permission_denied(ENOT_OWNER)
         );
         assert!(
-            @mcms_register_entrypoints == @0x0 || @mcms_register_entrypoints == @0x1,
+            register_entrypoints == @0x1,
             error::invalid_argument(EINVALID_REGISTER_FLAG)
         );
 
-        if (@mcms_register_entrypoints == @0x1) {
-            registry::register_mcms_entrypoint(publisher);
-            router::register_mcms_entrypoint(publisher);
-        };
+        registry::register_mcms_entrypoint(publisher);
+        router::register_mcms_entrypoint(publisher);
     }
 
     #[test_only]
-    public fun test_init_module(publisher: &signer) {
-        init_module(publisher);
+    public fun test_init_module(
+        publisher: &signer, register_entrypoints: address
+    ) {
+        initialize(publisher, register_entrypoints);
     }
 }
