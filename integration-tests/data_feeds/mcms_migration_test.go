@@ -315,7 +315,7 @@ func TestMCMSMigration(t *testing.T) {
 	require.Len(t, before, 1)
 	require.Equal(t, text("EXPECTED_BENCHMARK_1"), before[0].Feed.Benchmark.String())
 	t.Logf("Baseline report: %+v", before)
-	upgrade, err := df.Compile(address, account.Address, first, account.Address, second, mcmsAddress, true)
+	upgrade, err := df.Compile(address, account.Address, first, account.Address, second, mcmsAddress)
 	require.NoError(t, err)
 	h.wait(h.submit(aptos.AccountOne, "object_code_deployment", "upgrade", nil, encodeBytes(t, upgrade.Metadata), encodeCode(t, upgrade.Bytecode), address[:]))
 	after, err := feeds.Registry().GetFeeds(nil)

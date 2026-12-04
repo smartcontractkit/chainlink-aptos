@@ -17,7 +17,6 @@ func TestCompile(t *testing.T) {
 		aptos.AccountFour,
 		aptos.AccountTwo,
 		aptos.AccountTwo,
-		true,
 	)
 	require.NoError(t, err)
 	require.NotZero(t, output.Metadata, "Compilation resulted in no metadata")
@@ -33,18 +32,7 @@ func TestDataFeedsNamedAddresses(t *testing.T) {
 		aptos.AccountThree,
 		aptos.AccountFour,
 		aptos.AccountTwo,
-		false,
-	)
-	require.Equal(t, aptos.AccountZero, namedAddresses["mcms_register_entrypoints"])
-	require.Equal(t, aptos.AccountTwo, namedAddresses["mcms"])
-
-	namedAddresses = dataFeedsNamedAddresses(
-		aptos.AccountOne,
-		aptos.AccountTwo,
-		aptos.AccountThree,
-		aptos.AccountFour,
-		aptos.AccountTwo,
-		true,
 	)
 	require.Equal(t, aptos.AccountOne, namedAddresses["mcms_register_entrypoints"])
+	require.Equal(t, aptos.AccountTwo, namedAddresses["mcms"])
 }
