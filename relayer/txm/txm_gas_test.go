@@ -1,6 +1,7 @@
 package txm
 
 import (
+	"math"
 	"math/big"
 	"testing"
 
@@ -30,6 +31,7 @@ func TestCreateRawTxMaxGasAmount(t *testing.T) {
 		defaultMaxGas  uint64
 		overhead       uint64
 		expectedMaxGas uint64
+		wantErr        bool
 	}{
 		{
 			name:           "gas limit from metadata with overhead",
@@ -80,6 +82,19 @@ func TestCreateRawTxMaxGasAmount(t *testing.T) {
 			overhead:       0,
 			expectedMaxGas: 100_000,
 		},
+		{
+			name:          "gas limit above uint64 is rejected",
+			metadata:      &commontypes.TxMeta{GasLimit: new(big.Int).Lsh(big.NewInt(1), 64)},
+			defaultMaxGas: 2_000_000,
+			wantErr:       true,
+		},
+		{
+			name:          "gas limit plus overhead overflow is rejected",
+			metadata:      &commontypes.TxMeta{GasLimit: new(big.Int).SetUint64(math.MaxUint64)},
+			defaultMaxGas: 2_000_000,
+			overhead:      1,
+			wantErr:       true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -107,6 +122,10 @@ func TestCreateRawTxMaxGasAmount(t *testing.T) {
 			}
 
 			rawTx, err := txm.createRawTx(client, tx, 0)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 			require.Equal(t, tt.expectedMaxGas, rawTx.MaxGasAmount)
 		})
