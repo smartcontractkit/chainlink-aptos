@@ -195,6 +195,11 @@ func (l *AptosLogPoller) RegisterModule(ctx context.Context, moduleKey string, a
 		return nil
 	}
 
+	// Empty Name means "use the module key", matching ChainReader's read path.
+	if name == "" {
+		name = moduleKey
+	}
+
 	l.lggr.Infow("Registering new module", "moduleKey", moduleKey, "address", address.String())
 	l.modules[moduleKey] = &moduleInfo{
 		name:         name,

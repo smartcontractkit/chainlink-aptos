@@ -175,7 +175,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 	}
 
 	parts := strings.Split(eventHandle, "::")
-	if len(parts) < 2 {
+	if len(parts) < 2 || parts[1] == "" {
 		return 0, fmt.Errorf("invalid event handle format: %s", eventHandle)
 	}
 
