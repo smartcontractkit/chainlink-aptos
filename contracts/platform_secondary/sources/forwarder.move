@@ -9,6 +9,12 @@ module platform_secondary::forwarder {
     use std::option::{Self, Option};
     use std::signer;
     use std::bcs;
+    use std::string;
+
+    use mcms::bcs_stream;
+    use mcms::mcms_registry;
+
+    friend platform_secondary::mcms_migration;
 
     const E_INVALID_DATA_LENGTH: u64 = 1;
     const E_INVALID_SIGNER: u64 = 2;
@@ -26,6 +32,7 @@ module platform_secondary::forwarder {
     const E_NOT_PROPOSED_OWNER: u64 = 14;
     const E_CONFIG_ID_NOT_FOUND: u64 = 15;
     const E_INVALID_REPORT_VERSION: u64 = 16;
+    const E_UNKNOWN_FUNCTION: u64 = 17;
 
     const MAX_ORACLES: u64 = 31;
 
@@ -386,6 +393,61 @@ module platform_secondary::forwarder {
         event::emit(
             OwnershipTransferred { from: old_owner_address, to: state.owner_address }
         );
+    }
+
+    // ================================================================
+    // |                      MCMS Entrypoint                         |
+    // ================================================================
+    struct McmsCallback has drop {}
+
+    public fun mcms_entrypoint<T: key>(
+        _metadata: object::Object<T>
+    ): option::Option<u128> acquires State {
+        let (caller, function, data) =
+            mcms_registry::get_callback_params(@platform_secondary, McmsCallback {});
+
+        let function_bytes = *function.bytes();
+        let stream = bcs_stream::new(data);
+
+        if (function_bytes == b"set_config") {
+            let don_id = bcs_stream::deserialize_u32(&mut stream);
+            let config_version = bcs_stream::deserialize_u32(&mut stream);
+            let f = bcs_stream::deserialize_u8(&mut stream);
+            let oracles =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+            set_config(&caller, don_id, config_version, f, oracles)
+        } else if (function_bytes == b"clear_config") {
+            let don_id = bcs_stream::deserialize_u32(&mut stream);
+            let config_version = bcs_stream::deserialize_u32(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            clear_config(&caller, don_id, config_version)
+        } else if (function_bytes == b"transfer_ownership") {
+            let to = bcs_stream::deserialize_address(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            transfer_ownership(&caller, to)
+        } else if (function_bytes == b"accept_ownership") {
+            bcs_stream::assert_is_consumed(&stream);
+            accept_ownership(&caller)
+        } else {
+            abort error::invalid_argument(E_UNKNOWN_FUNCTION)
+        };
+
+        option::none()
+    }
+
+    /// Callable during upgrades from `mcms_migration::init_module`.
+    public(friend) fun register_mcms_entrypoint(publisher: &signer) {
+        mcms_registry::register_entrypoint(
+            publisher, string::utf8(b"forwarder"), McmsCallback {}
+        );
+    }
+
+    #[test_only]
+    public fun test_register_mcms_entrypoint(publisher: &signer) {
+        register_mcms_entrypoint(publisher);
     }
 
     #[test_only]
