@@ -48,4 +48,4 @@ jobs:
         env:
           DATA_FEEDS_MCMS_E2E: "1"
           CGO_ENABLED: "0"
-        run: go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
+        run: go test ./data_feeds -run '^TestMCMS(Migration|FreshDeployment)$' -count=1 -v -timeout 30m

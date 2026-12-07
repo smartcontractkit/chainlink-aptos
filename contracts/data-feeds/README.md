@@ -27,7 +27,7 @@ The Data Feeds MCMS migration test starts with the legacy contract and runs agai
 
 ```bash
 cd integration-tests
-DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
+DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMS(Migration|FreshDeployment)$' -count=1 -v -timeout 30m
 ```
 
 See `integration-tests/data_feeds/README.md` for prerequisites and coverage.

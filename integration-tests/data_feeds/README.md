@@ -1,8 +1,13 @@
-# Data Feeds MCMS migration test
+# Data Feeds MCMS tests
 
-The Go test starts with the pre-MCMS package in
+`TestMCMSMigration` starts with the pre-MCMS package in
 `contracts/data-feeds/legacy/data-feeds-pre-migration`. It deploys that package,
 upgrades it to the current package, and tests the complete MCMS migration.
+
+`TestMCMSFreshDeployment` publishes the current package to a new code object and
+tests MCMS control of the fresh deployment.
+
+Each test starts its own local node.
 
 ## Run with an isolated local node
 
@@ -15,7 +20,7 @@ Run from the repository root:
 ```sh
 cd integration-tests
 DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds \
-  -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
+  -run '^TestMCMS(Migration|FreshDeployment)$' -count=1 -v -timeout 30m
 ```
 
 The test selects available host ports. Set `APTOS_LOCAL_NODE_PORT` and
@@ -31,7 +36,7 @@ cd integration-tests
 DATA_FEEDS_MCMS_E2E=1 \
 APTOS_LOCAL_NODE_URL=http://127.0.0.1:18080/v1 \
 APTOS_LOCAL_FAUCET_URL=http://127.0.0.1:18081 \
-CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMSMigration$' -count=1 -v -timeout 30m
+CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMS(Migration|FreshDeployment)$' -count=1 -v -timeout 30m
 ```
 
 The test accepts loopback URLs only. Without `DATA_FEEDS_MCMS_E2E=1`, it skips
@@ -39,36 +44,33 @@ the migration. The test does not remove a node that was started separately.
 
 ## Coverage
 
-The test checks:
+Both tests check:
 
 - MCMS deployment and self-ownership through a signed proposal.
-- Deployment of the legacy Data Feeds package and a signed Forwarder report.
-- An in-place upgrade to the current Data Feeds package with registration enabled.
-- Preservation of feed data and automatic registration from the new initializer.
+- Automatic entrypoint registration by `mcms_migration::init_module`.
 - Registry and Router ownership acceptance through signed MCMS proposals.
+- Feed configuration through MCMS and a signed Forwarder report.
+
+`TestMCMSMigration` also checks:
+
+- Deployment of the legacy Data Feeds package and a signed report before the
+  upgrade.
+- An in-place upgrade to the current package, with feed data preserved.
 - Code object ownership transfer and rejection of old-owner administrative calls.
 - All supported feed configuration calls through MCMS.
 - Signed reports through both Forwarders after the ownership transfer.
 - A later upgrade through `mcms_deployer`, with feed data preserved.
 - Registry and Router ownership transfer back through MCMS.
 
-MCMS uses a one-signer bypasser configuration in this local test. This exercises
-signature checks, Merkle proofs, timelock bypass dispatch, and contract callbacks.
-It does not test a production signer quorum or a scheduled proposal delay.
-
-The test uses `#[test_only]` dispatch helpers in `platform::forwarder` and
-`platform_secondary::forwarder`. They are not part of the deployed Forwarder
-bytecode. The report fixtures are in `testdata/reports.json`.
+MCMS uses a one-signer bypasser configuration in these local tests. This
+exercises signature checks, Merkle proofs, timelock bypass dispatch, and contract
+callbacks. It does not test a production signer quorum or a scheduled proposal
+delay. The report fixtures are in `testdata/reports.json`.
 
 ## Production notes
 
-- Compile the upgrade with `mcms_register_entrypoints=0x1`. The initializer
-  rejects every other value, including `0x0`. If the upgrade aborts, fix the flag
-  and retry. After a successful upgrade, the initializer does not run again.
 - MCMS must be deployed at the address used for the `mcms` named address before
-  the Data Feeds upgrade. This also applies to fresh deployments on new networks.
-- This test covers the in-place upgrade path. It does not cover a fresh
-  deployment with registration enabled. Verify that path manually on a new
-  network.
+  the Data Feeds upgrade or a fresh publish. Otherwise the publish aborts.
+- After a successful upgrade, `mcms_migration::init_module` does not run again.
 - `bindings/data_feeds.Compile` and `DeployToObject` changed signature. Update
   downstream callers before the binding update is released.

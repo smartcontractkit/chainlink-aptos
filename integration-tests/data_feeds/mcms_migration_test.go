@@ -221,7 +221,39 @@ func (h *migrationTest) submit(module aptos.AccountAddress, name, function strin
 	return h.client.BuildSignAndSubmitTransaction(h.account, aptos.TransactionPayload{Payload: &aptos.EntryFunction{Module: aptos.ModuleId{Address: module, Name: name}, Function: function, ArgTypes: tags, Args: args}}, aptos.MaxGasAmount(2000000))
 }
 
-func TestMCMSMigration(t *testing.T) {
+// testEnvironment holds a local node with a self-owned MCMS, both Forwarders,
+// and the report fixtures.
+type testEnvironment struct {
+	h           *migrationTest
+	opts        *bind.TransactOpts
+	mcmsAddress aptos.AccountAddress
+	first       aptos.AccountAddress
+	second      aptos.AccountAddress
+	p1          platform.Platform
+	p2          secondary.PlatformSecondary
+	fixtures    map[string]json.RawMessage
+}
+
+func (e *testEnvironment) text(key string) string {
+	e.h.t.Helper()
+	var value string
+	require.NoError(e.h.t, json.Unmarshal(e.fixtures[key], &value))
+	return value
+}
+
+func (e *testEnvironment) list(key string) [][]byte {
+	e.h.t.Helper()
+	var values []string
+	require.NoError(e.h.t, json.Unmarshal(e.fixtures[key], &values))
+	out := [][]byte{}
+	for _, v := range values {
+		out = append(out, decode(e.h.t, v))
+	}
+	return out
+}
+
+func newTestEnvironment(t *testing.T) *testEnvironment {
+	t.Helper()
 	if os.Getenv("DATA_FEEDS_MCMS_E2E") != "1" {
 		t.Skip("Set DATA_FEEDS_MCMS_E2E=1 to run against a local node")
 	}
@@ -267,26 +299,20 @@ func TestMCMSMigration(t *testing.T) {
 	h.wait(tx, err)
 	second, tx, p2, err := secondary.DeployToObject(account, client, account.Address)
 	h.wait(tx, err)
-	var fixtures map[string]json.RawMessage
+	e := &testEnvironment{h: h, opts: opts, mcmsAddress: mcmsAddress, first: first, second: second, p1: p1, p2: p2}
 	raw, err := os.ReadFile("testdata/reports.json")
 	require.NoError(t, err)
-	require.NoError(t, json.Unmarshal(raw, &fixtures))
-	text := func(key string) string {
-		var value string
-		require.NoError(t, json.Unmarshal(fixtures[key], &value))
-		return value
-	}
-	list := func(key string) [][]byte {
-		var values []string
-		require.NoError(t, json.Unmarshal(fixtures[key], &values))
-		out := [][]byte{}
-		for _, v := range values {
-			out = append(out, decode(t, v))
-		}
-		return out
-	}
-	h.wait(p1.Forwarder().SetConfig(opts, 1, 1, 1, list("ORACLE_PUBKEYS")))
-	h.wait(p2.Forwarder().SetConfig(opts, 1, 1, 1, list("ORACLE_PUBKEYS")))
+	require.NoError(t, json.Unmarshal(raw, &e.fixtures))
+	h.wait(p1.Forwarder().SetConfig(opts, 1, 1, 1, e.list("ORACLE_PUBKEYS")))
+	h.wait(p2.Forwarder().SetConfig(opts, 1, 1, 1, e.list("ORACLE_PUBKEYS")))
+	return e
+}
+
+func TestMCMSMigration(t *testing.T) {
+	e := newTestEnvironment(t)
+	h, opts, client, account, contract := e.h, e.opts, e.h.client, e.h.account, e.h.contract
+	mcmsAddress, first, second, p1, p2 := e.mcmsAddress, e.first, e.second, e.p1, e.p2
+	text, list := e.text, e.list
 	info, err := client.Account(account.Address)
 	require.NoError(t, err)
 	seq, err := info.SequenceNumber()
@@ -404,5 +430,43 @@ func TestMCMSMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, account.Address, routerOwner)
 	t.Log("MCMS ownership transfer back passed for both modules")
+}
 
+// TestMCMSFreshDeployment publishes the current package to a new code object.
+// On a fresh publish, every module runs init_module, so mcms_migration must
+// register both entrypoints after the Registry and Router are initialized.
+func TestMCMSFreshDeployment(t *testing.T) {
+	e := newTestEnvironment(t)
+	h, opts, account, contract := e.h, e.opts, e.h.account, e.h.contract
+
+	address, tx, feeds, err := df.DeployToObject(account, h.client, account.Address, e.first, account.Address, e.second, e.mcmsAddress)
+	h.wait(tx, err)
+	owner, err := contract.MCMSRegistry().GetPreexistingCodeObjectOwnerAddress(nil, address)
+	require.NoError(t, err)
+	registered, err := contract.MCMSRegistry().GetRegisteredOwnerAddress(nil, address)
+	require.NoError(t, err)
+	require.Equal(t, owner, registered)
+	t.Logf("Fresh deployment registered MCMS owner %s", owner.StringLong())
+
+	h.wait(feeds.Registry().TransferOwnership(opts, owner))
+	h.wait(feeds.Router().TransferOwnership(opts, owner))
+	h.proposal(feeds.Registry().Encoder().AcceptOwnership())
+	h.proposal(feeds.Router().Encoder().AcceptOwnership())
+	registryOwner, err := feeds.Registry().GetOwner(nil)
+	require.NoError(t, err)
+	require.Equal(t, owner, registryOwner)
+	routerOwner, err := feeds.Router().GetOwner(nil)
+	require.NoError(t, err)
+	require.Equal(t, owner, routerOwner)
+
+	feedID := decode(t, e.text("FEED_ID_1"))
+	workflow := decode(t, e.text("WORKFLOW_ONWER"))
+	h.proposal(feeds.Registry().Encoder().SetWorkflowConfig([][]byte{workflow}, [][]byte{}))
+	h.proposal(feeds.Router().Encoder().ConfigureFeeds([][]byte{feedID}, []string{"LINK"}, []byte{0x99}, []byte{}))
+	h.wait(e.p1.Forwarder().Report(opts, address, decode(t, e.text("FORWARDER_REPORT_PAYLOAD_1")), e.list("ORACLE_SIGNATURES_1")))
+	reported, err := feeds.Registry().GetFeeds(nil)
+	require.NoError(t, err)
+	require.Len(t, reported, 1)
+	require.Equal(t, e.text("EXPECTED_BENCHMARK_1"), reported[0].Feed.Benchmark.String())
+	t.Log("Fresh deployment accepted MCMS ownership and a Forwarder report")
 }
