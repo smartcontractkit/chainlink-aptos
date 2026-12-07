@@ -1,4 +1,5 @@
 module platform_secondary::forwarder {
+    use aptos_framework::account;
     use aptos_framework::object::{Self, ExtendRef, TransferRef};
     use aptos_std::smart_table::{SmartTable, Self};
 
@@ -51,6 +52,28 @@ module platform_secondary::forwarder {
         f: u8,
         // oracles: SimpleMap<address, Oracle>,
         oracles: vector<ed25519::UnvalidatedPublicKey>
+    }
+
+    /// A recorded transmission: the account that submitted the report and the
+    /// sequence number of the transaction it was submitted in.
+    ///
+    /// The sequence number identifies the reporting transaction on the
+    /// transmitter's account, so the transaction (and its hash) can be fetched
+    /// directly instead of scanning the account's recent transactions.
+    struct Transmission has store, drop, copy {
+        transmitter: address,
+        sequence_number: Option<u64>
+    }
+
+    /// transmission_id => sequence number of the transaction that delivered the
+    /// report.
+    ///
+    /// Kept in its own resource because the layout of `State` cannot change in an
+    /// in-place upgrade. The resource is created lazily on the first report that
+    /// records a sequence number, so transmissions recorded before it existed
+    /// have none.
+    struct TransmissionSequenceNumbers has key {
+        sequence_numbers: SmartTable<vector<u8>, u64>
     }
 
     #[event]
@@ -217,7 +240,7 @@ module platform_secondary::forwarder {
         receiver: address,
         raw_report: vector<u8>,
         signatures: vector<vector<u8>>
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         let signatures = vector::map(
             signatures, |signature| signature_from_bytes(signature)
         );
@@ -245,7 +268,7 @@ module platform_secondary::forwarder {
         receiver: address,
         raw_report: vector<u8>,
         signatures: vector<Signature>
-    ): (vector<u8>, vector<u8>) acquires State {
+    ): (vector<u8>, vector<u8>) acquires State, TransmissionSequenceNumbers {
         let state = borrow_global_mut<State>(get_state_addr());
 
         // report_context = vector::slice(&raw_report, 0, 96);
@@ -316,10 +339,40 @@ module platform_secondary::forwarder {
             transmission_id,
             signer::address_of(transmitter)
         );
+        record_sequence_number(
+            &state.extend_ref,
+            transmission_id,
+            signer::address_of(transmitter)
+        );
 
         event::emit(ReportProcessed { receiver, workflow_execution_id, report_id });
 
         (metadata, data)
+    }
+
+    /// Records the sequence number of the transaction that delivered the
+    /// report. The storage is created on first use, so reports delivered before
+    /// it existed have no recorded sequence number.
+    fun record_sequence_number(
+        extend_ref: &ExtendRef, transmission_id: vector<u8>, transmitter: address
+    ) acquires TransmissionSequenceNumbers {
+        let state_addr = get_state_addr();
+        if (!exists<TransmissionSequenceNumbers>(state_addr)) {
+            let object_signer = object::generate_signer_for_extending(extend_ref);
+            move_to(
+                &object_signer,
+                TransmissionSequenceNumbers { sequence_numbers: smart_table::new() }
+            );
+        };
+
+        // The account's sequence number is only bumped after the transaction
+        // payload executes, so this is the sequence number of the reporting
+        // transaction itself.
+        smart_table::add(
+            &mut borrow_global_mut<TransmissionSequenceNumbers>(state_addr).sequence_numbers,
+            transmission_id,
+            account::get_sequence_number(transmitter)
+        );
     }
 
     #[view]
@@ -343,6 +396,45 @@ module platform_secondary::forwarder {
             return option::none()
         };
         option::some(*smart_table::borrow(&state.reports, transmission_id))
+    }
+
+    #[view]
+    /// Returns the transmitter of a delivered report together with the sequence
+    /// number of the transaction that delivered it, or none if the report was
+    /// not delivered. The sequence number is none for transmissions recorded
+    /// before sequence numbers were tracked.
+    public fun get_transmission(
+        receiver: address, workflow_execution_id: vector<u8>, report_id: u16
+    ): Option<Transmission> acquires State, TransmissionSequenceNumbers {
+        let state = borrow_global<State>(get_state_addr());
+        let transmission_id = transmission_id(receiver, workflow_execution_id, report_id);
+
+        if (!smart_table::contains(&state.reports, transmission_id)) {
+            return option::none()
+        };
+
+        let transmitter = *smart_table::borrow(&state.reports, transmission_id);
+        let sequence_number = recorded_sequence_number(transmission_id);
+
+        option::some(Transmission { transmitter, sequence_number })
+    }
+
+    /// Returns the sequence number recorded for a transmission, or none if no
+    /// sequence number was recorded for it.
+    fun recorded_sequence_number(
+        transmission_id: vector<u8>
+    ): Option<u64> acquires TransmissionSequenceNumbers {
+        let state_addr = get_state_addr();
+        if (!exists<TransmissionSequenceNumbers>(state_addr)) {
+            return option::none()
+        };
+
+        let sequence_numbers =
+            &borrow_global<TransmissionSequenceNumbers>(state_addr).sequence_numbers;
+        if (!smart_table::contains(sequence_numbers, transmission_id)) {
+            return option::none()
+        };
+        option::some(*smart_table::borrow(sequence_numbers, transmission_id))
     }
 
     // Ownership functions
@@ -397,7 +489,6 @@ module platform_secondary::forwarder {
     public entry fun set_up_test(
         owner_secondary: &signer, publisher: &signer
     ) {
-        use aptos_framework::account::{Self};
         account::create_account_for_test(signer::address_of(owner_secondary));
         account::create_account_for_test(signer::address_of(publisher));
 
@@ -517,7 +608,7 @@ module platform_secondary::forwarder {
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
     public entry fun test_happy_path(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -561,7 +652,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_incorrect_don(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -594,7 +685,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_inexistent_config_version(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -627,7 +718,7 @@ module platform_secondary::forwarder {
     #[expected_failure]
     fun test_report_malformed(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -654,7 +745,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65540, location = platform_secondary::forwarder)]
     fun test_report_too_few_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -681,7 +772,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65540, location = platform_secondary::forwarder)]
     fun test_report_too_many_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -708,7 +799,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65541, location = platform_secondary::forwarder)]
     fun test_report_invalid_signature(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -755,7 +846,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65538, location = platform_secondary::forwarder)]
     fun test_report_invalid_signer(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -802,7 +893,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65539, location = platform_secondary::forwarder)]
     fun test_report_duplicate_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -850,7 +941,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 6, location = platform_secondary::forwarder)]
     fun test_report_already_processed(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -887,7 +978,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 16, location = platform_secondary::forwarder)]
     fun test_report_invalid_version(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -928,7 +1019,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_after_clear_config(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -955,7 +1046,7 @@ module platform_secondary::forwarder {
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
     fun test_report_config_version_lifecycle(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
 
         let config_v1 = generate_oracle_set();
@@ -1002,6 +1093,17 @@ module platform_secondary::forwarder {
             2
         );
 
+        // The transmission also carries the sequence number of the reporting
+        // transaction
+        let transmission_v1 =
+            option::borrow(&get_transmission(receiver, execution_id, report_id));
+        assert!(transmission_v1.transmitter == signer::address_of(owner_secondary), 5);
+        assert!(
+            *option::borrow(&transmission_v1.sequence_number)
+                == account::get_sequence_number(signer::address_of(owner_secondary)),
+            6
+        );
+
         // Clear config v1
         clear_config(owner_secondary, config_v1.don_id, config_v1.config_version);
 
@@ -1033,6 +1135,71 @@ module platform_secondary::forwarder {
                 == signer::address_of(owner_secondary),
             4
         );
+
+        let transmission_v2 =
+            option::borrow(&get_transmission(receiver, new_execution_id, report_id));
+        assert!(transmission_v2.transmitter == signer::address_of(owner_secondary), 7);
+        assert!(
+            *option::borrow(&transmission_v2.sequence_number)
+                == account::get_sequence_number(signer::address_of(owner_secondary)),
+            8
+        );
+    }
+
+    #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
+    fun test_get_transmission_not_found(
+        owner_secondary: &signer, publisher: &signer
+    ) acquires State, TransmissionSequenceNumbers {
+        set_up_test(owner_secondary, publisher);
+
+        let execution_id =
+            x"6d795f657865637574696f6e5f69640000000000000000000000000000000000";
+        assert!(
+            option::is_none(
+                &get_transmission(signer::address_of(publisher), execution_id, 1)
+            ),
+            1
+        );
+    }
+
+    #[test_only]
+    /// Seeds a transmission without a sequence number, mirroring transmissions
+    /// recorded before sequence numbers were tracked.
+    fun seed_transmission_without_sequence_number(
+        receiver: address,
+        workflow_execution_id: vector<u8>,
+        report_id: u16,
+        transmitter: address
+    ) acquires State {
+        let state = borrow_global_mut<State>(get_state_addr());
+        smart_table::add(
+            &mut state.reports,
+            transmission_id(receiver, workflow_execution_id, report_id),
+            transmitter
+        );
+    }
+
+    #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
+    fun test_get_transmission_without_recorded_hash(
+        owner_secondary: &signer, publisher: &signer
+    ) acquires State, TransmissionSequenceNumbers {
+        set_up_test(owner_secondary, publisher);
+
+        let execution_id =
+            x"6d795f657865637574696f6e5f69640000000000000000000000000000000000";
+        let receiver = signer::address_of(publisher);
+        let report_id: u16 = 1;
+        seed_transmission_without_sequence_number(
+            receiver,
+            execution_id,
+            report_id,
+            signer::address_of(owner_secondary)
+        );
+
+        let transmission =
+            option::borrow(&get_transmission(receiver, execution_id, report_id));
+        assert!(transmission.transmitter == signer::address_of(owner_secondary), 1);
+        assert!(option::is_none(&transmission.sequence_number), 2);
     }
 
     #[test(
