@@ -15,6 +15,7 @@ import (
 	caperrors "github.com/smartcontractkit/chainlink-common/pkg/capabilities/errors"
 	aptoscappb "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/aptos"
 	aptosserver "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/chain-capabilities/aptos/server"
+	capmon "github.com/smartcontractkit/chainlink-common/pkg/capabilities/v2/monitoring"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
@@ -39,6 +40,7 @@ type FakeAptosChain struct {
 	forwarderAddress aptos.AccountAddress
 	chainSelector    uint64
 	dryRunWrites     bool
+	lggr             logger.Logger
 }
 
 var (
@@ -87,6 +89,7 @@ func NewFakeAptosChain(
 		forwarderAddress: forwarderAddress,
 		chainSelector:    chainSelector,
 		dryRunWrites:     dryRunWrites,
+		lggr:             lggr,
 	}
 	fc.Service, fc.eng = services.Config{
 		Name:  fmt.Sprintf("FakeAptosChain.%d", chainSelector),
@@ -107,8 +110,14 @@ func (fc *FakeAptosChain) close() error {
 }
 
 func (fc *FakeAptosChain) ChainSelector() uint64 { return fc.chainSelector }
-func (fc *FakeAptosChain) Description() string   { return fc.CapabilityInfo.Description }
-func (fc *FakeAptosChain) Name() string          { return fc.ID }
+
+// MonitoringContext gives the generated capability server the logger for its lifecycle
+// log lines. The fake has no capability-scoped metric labels.
+func (fc *FakeAptosChain) MonitoringContext() capmon.MonitoringContext {
+	return capmon.MonitoringContext{Logger: fc.lggr}
+}
+func (fc *FakeAptosChain) Description() string { return fc.CapabilityInfo.Description }
+func (fc *FakeAptosChain) Name() string        { return fc.ID }
 func (fc *FakeAptosChain) Initialise(ctx context.Context, _ core.StandardCapabilitiesDependencies) error {
 	return fc.Start(ctx)
 }
