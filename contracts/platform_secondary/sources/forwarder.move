@@ -1180,7 +1180,7 @@ module platform_secondary::forwarder {
     }
 
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
-    fun test_get_transmission_without_recorded_hash(
+    fun test_get_transmission_without_recorded_sequence_number(
         owner_secondary: &signer, publisher: &signer
     ) acquires State, TransmissionSequenceNumbers {
         set_up_test(owner_secondary, publisher);
