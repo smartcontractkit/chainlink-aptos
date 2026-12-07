@@ -20,7 +20,7 @@ module data_feeds::mcms_migration_test {
             mcms = @mcms
         )
     ]
-    fun test_registration_enabled(
+    fun test_init_module_registers_entrypoints(
         owner: &signer,
         publisher: &signer,
         platform: &signer,
@@ -33,7 +33,7 @@ module data_feeds::mcms_migration_test {
         mcms_registry::init_module_for_testing(mcms);
         mcms_account::init_module_for_testing(mcms);
 
-        mcms_migration::test_init_module(publisher, @0x1);
+        mcms_migration::test_init_module(publisher);
 
         let mcms_owner =
             mcms_registry::get_preexisting_code_object_owner_address(@data_feeds);
@@ -64,21 +64,9 @@ module data_feeds::mcms_migration_test {
         assert!(router::get_owner() == mcms_owner, 2);
     }
 
-    #[test(publisher = @data_feeds)]
-    #[expected_failure(abort_code = 65538, location = data_feeds::mcms_migration)]
-    fun test_disabled_registration_rejected(publisher: &signer) {
-        mcms_migration::test_init_module(publisher, @0x0);
-    }
-
-    #[test(publisher = @data_feeds)]
-    #[expected_failure(abort_code = 65538, location = data_feeds::mcms_migration)]
-    fun test_invalid_registration_flag_rejected(publisher: &signer) {
-        mcms_migration::test_init_module(publisher, @0x2);
-    }
-
     #[test(publisher = @owner)]
     #[expected_failure(abort_code = 327681, location = data_feeds::mcms_migration)]
     fun test_non_publisher_rejected(publisher: &signer) {
-        mcms_migration::test_init_module(publisher, @0x1);
+        mcms_migration::test_init_module(publisher);
     }
 }

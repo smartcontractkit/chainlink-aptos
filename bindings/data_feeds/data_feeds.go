@@ -106,11 +106,10 @@ func dataFeedsNamedAddresses(
 	mcmsAddress aptos.AccountAddress,
 ) map[string]aptos.AccountAddress {
 	return map[string]aptos.AccountAddress{
-		"owner":                     ownerAddress,
-		"platform":                  platformAddress,
-		"owner_secondary":           ownerSecondaryAddress,
-		"platform_secondary":        platformSecondaryAddress,
-		"mcms":                      mcmsAddress,
-		"mcms_register_entrypoints": aptos.AccountOne,
+		"owner":              ownerAddress,
+		"platform":           platformAddress,
+		"owner_secondary":    ownerSecondaryAddress,
+		"platform_secondary": platformSecondaryAddress,
+		"mcms":               mcmsAddress,
 	}
 }

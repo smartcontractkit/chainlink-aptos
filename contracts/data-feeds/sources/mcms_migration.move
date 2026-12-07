@@ -5,6 +5,9 @@
 /// point where the original `@data_feeds` signer is available outside the
 /// initial deployment. The signer is necessary for
 /// `mcms_registry::register_entrypoint`.
+///
+/// On a fresh publish, this `init_module` also runs. MCMS must therefore be
+/// deployed at `@mcms` before the package is published.
 module data_feeds::mcms_migration {
     use std::error;
     use std::signer;
@@ -13,20 +16,11 @@ module data_feeds::mcms_migration {
     use data_feeds::router;
 
     const ENOT_OWNER: u64 = 1;
-    const EINVALID_REGISTER_FLAG: u64 = 2;
 
     fun init_module(publisher: &signer) {
-        initialize(publisher, @mcms_register_entrypoints);
-    }
-
-    fun initialize(publisher: &signer, register_entrypoints: address) {
         assert!(
             signer::address_of(publisher) == @data_feeds,
             error::permission_denied(ENOT_OWNER)
-        );
-        assert!(
-            register_entrypoints == @0x1,
-            error::invalid_argument(EINVALID_REGISTER_FLAG)
         );
 
         registry::register_mcms_entrypoint(publisher);
@@ -34,9 +28,7 @@ module data_feeds::mcms_migration {
     }
 
     #[test_only]
-    public fun test_init_module(
-        publisher: &signer, register_entrypoints: address
-    ) {
-        initialize(publisher, register_entrypoints);
+    public fun test_init_module(publisher: &signer) {
+        init_module(publisher);
     }
 }

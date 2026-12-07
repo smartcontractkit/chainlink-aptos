@@ -31,7 +31,7 @@ module data_feeds::mcms_test {
         mcms_registry::init_module_for_testing(mcms);
         mcms_account::init_module_for_testing(mcms);
 
-        data_feeds::mcms_migration::test_init_module(publisher, @0x1);
+        data_feeds::mcms_migration::test_init_module(publisher);
 
         let mcms_owner =
             mcms_registry::get_preexisting_code_object_owner_address(@data_feeds);

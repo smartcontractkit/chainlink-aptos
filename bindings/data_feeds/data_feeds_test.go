@@ -33,6 +33,6 @@ func TestDataFeedsNamedAddresses(t *testing.T) {
 		aptos.AccountFour,
 		aptos.AccountTwo,
 	)
-	require.Equal(t, aptos.AccountOne, namedAddresses["mcms_register_entrypoints"])
 	require.Equal(t, aptos.AccountTwo, namedAddresses["mcms"])
+	require.NotContains(t, namedAddresses, "mcms_register_entrypoints")
 }
