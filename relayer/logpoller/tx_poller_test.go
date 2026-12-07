@@ -41,24 +41,24 @@ func TestPreDispatchAbort(t *testing.T) {
 			want:     true,
 		},
 		{
-			name:     "unsupported token is pre-dispatch",
+			name:     "unsupported token is a failure",
 			vmStatus: "Move abort in 0xa1::offramp: E_UNSUPPORTED_TOKEN(0x30011)",
-			want:     true,
+			want:     false,
 		},
 		{
-			name:     "fungible asset type mismatch is pre-dispatch",
+			name:     "fungible asset type mismatch is a failure",
 			vmStatus: "Move abort in 0xa1::offramp: E_FUNGIBLE_ASSET_TYPE_MISMATCH(0x30014)",
-			want:     true,
+			want:     false,
 		},
 		{
-			name:     "fungible asset amount mismatch is pre-dispatch",
+			name:     "fungible asset amount mismatch is a failure",
 			vmStatus: "Move abort in 0xa1::offramp: E_FUNGIBLE_ASSET_AMOUNT_MISMATCH(0x30015)",
-			want:     true,
+			want:     false,
 		},
 		{
-			name:     "bare token pool abort code is pre-dispatch",
+			name:     "bare token pool abort code is a failure",
 			vmStatus: "Move abort in 0xa1::offramp: 0x30011",
-			want:     true,
+			want:     false,
 		},
 		{
 			name:     "zero padded offramp address still places the abort",
