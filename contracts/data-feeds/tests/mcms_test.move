@@ -481,6 +481,33 @@ module data_feeds::mcms_test {
             mcms = @mcms
         )
     ]
+    #[expected_failure(abort_code = 65543, location = mcms::mcms_registry)]
+    fun test_router_register_entrypoint_twice(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        mcms: &signer
+    ) {
+        setup(
+            owner,
+            publisher,
+            platform,
+            platform_secondary,
+            mcms
+        );
+        router::test_register_mcms_entrypoint(publisher);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            mcms = @mcms
+        )
+    ]
     #[expected_failure(abort_code = 131074, location = mcms::bcs_stream)]
     fun test_registry_truncated_bcs(
         owner: &signer,
