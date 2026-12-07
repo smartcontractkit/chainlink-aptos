@@ -26,6 +26,11 @@ func TestPreDispatchAbort(t *testing.T) {
 			want:     true,
 		},
 		{
+			name:     "dest chain selector mismatch is pre-dispatch",
+			vmStatus: "Move abort in 0xa1::offramp: E_DEST_CHAIN_SELECTOR_MISMATCH(0x10007)",
+			want:     true,
+		},
+		{
 			name:     "token data mismatch is pre-dispatch",
 			vmStatus: "Move abort in 0xa1::offramp: E_TOKEN_DATA_MISMATCH(0x10008)",
 			want:     true,
@@ -102,7 +107,7 @@ func TestPreDispatchAbort(t *testing.T) {
 		},
 		{
 			name:     "other offramp abort codes are failures",
-			vmStatus: "Move abort in 0xa1::offramp: E_DEST_CHAIN_SELECTOR_MISMATCH(0x10007)",
+			vmStatus: "Move abort in 0xa1::offramp: E_MUST_BE_OUT_OF_ORDER_EXEC(0x10005)",
 			want:     false,
 		},
 		{

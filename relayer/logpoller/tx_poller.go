@@ -496,7 +496,7 @@ func (l *AptosLogPoller) getSourceChainConfig(ctx context.Context, sourceChainSe
 const moveAbortPrefix = "Move abort in "
 
 // preDispatchAbort reports whether vmStatus is a Move abort the VM placed in the
-// bound offramp at one of the seven codes asserted before the receiver runs. A
+// bound offramp at one of the eight codes asserted before the receiver runs. A
 // receiver re-entering the module can raise any other abort there.
 func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module string) bool {
 	rest, ok := strings.CutPrefix(vmStatus, moveAbortPrefix)
@@ -533,6 +533,7 @@ func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module stri
 	)
 	switch code {
 	case invalidArgument + module_offramp.E_UNKNOWN_SOURCE_CHAIN_SELECTOR,
+		invalidArgument + module_offramp.E_DEST_CHAIN_SELECTOR_MISMATCH,
 		invalidArgument + module_offramp.E_TOKEN_DATA_MISMATCH,
 		invalidArgument + module_offramp.E_ROOT_NOT_COMMITTED,
 		permissionDenied + module_offramp.E_SOURCE_CHAIN_NOT_ENABLED,
