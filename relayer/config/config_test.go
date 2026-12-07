@@ -164,4 +164,3 @@ BroadcastChanSize = 999
 	assert.Equal(t, originalBM, DefaultConfigSet.BalanceMonitor, "BalanceMonitor defaults must not be mutated")
 	assert.Equal(t, originalWT, DefaultConfigSet.WriteTargetCap, "WriteTargetCap defaults must not be mutated")
 }
-

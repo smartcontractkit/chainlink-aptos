@@ -5,20 +5,20 @@ import (
 	"time"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 
 	wt "github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/pb/platform/write-target"
-	rtypes "github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 // messageBuilder is a helper component to build monitoring messages
 type messageBuilder struct {
-	ChainInfo rtypes.ChainInfo
+	ChainInfo balance.ChainInfo
 	CapInfo   capabilities.CapabilityInfo
 }
 
 // NewMessageBuilder creates a new message builder
-func NewMessageBuilder(chainInfo rtypes.ChainInfo, capInfo capabilities.CapabilityInfo) *messageBuilder {
+func NewMessageBuilder(chainInfo balance.ChainInfo, capInfo capabilities.CapabilityInfo) *messageBuilder {
 	return &messageBuilder{
 		ChainInfo: chainInfo,
 		CapInfo:   capInfo,

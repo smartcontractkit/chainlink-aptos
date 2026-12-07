@@ -8,12 +8,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/utils"
-
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/sqlutil"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
-	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
+	"github.com/smartcontractkit/chainlink-framework/chains/jsonbquery"
 )
 
 type DBStore struct {
@@ -131,7 +129,7 @@ WHERE event_account_address = $1 AND event_handle = $2 AND event_field_name = $3
 	if len(expressions) > 0 {
 		var conditions []string
 		for _, expr := range expressions {
-			sqlCondition, err := s.buildSQLCondition(expr, &args, &argCount)
+			sqlCondition, err := jsonbquery.Builder{}.Condition(expr, &args, &argCount)
 			if err != nil {
 				return nil, fmt.Errorf("failed to build SQL condition: %w", err)
 			}
@@ -305,84 +303,4 @@ WHERE aptos.transmitter_sequence_nums.sequence_number < EXCLUDED.sequence_number
 	}
 
 	return nil
-}
-
-func (s *DBStore) buildSQLCondition(expr query.Expression, args *[]any, argCount *int) (string, error) {
-	if expr.IsPrimitive() {
-		switch v := expr.Primitive.(type) {
-		case *primitives.Comparator:
-			conditions := []string{}
-			for _, valueCmp := range v.ValueComparators {
-				jsonPath, err := utils.BuildJsonPathExpr("data", v.Name)
-				if err != nil {
-					return "", fmt.Errorf("invalid field name %s: %w", v.Name, err)
-				}
-
-				var condition string
-				if utils.IsNumeric(valueCmp.Value) {
-					condition = fmt.Sprintf("CAST(%s AS numeric) %s $%d", jsonPath, operatorSQL(valueCmp.Operator), *argCount)
-				} else {
-					condition = fmt.Sprintf("%s %s $%d", jsonPath, operatorSQL(valueCmp.Operator), *argCount)
-				}
-
-				*args = append(*args, valueCmp.Value)
-				*argCount++
-				conditions = append(conditions, condition)
-			}
-			return "(" + strings.Join(conditions, " AND ") + ")", nil
-
-		case *primitives.Timestamp:
-			condition := fmt.Sprintf("block_timestamp %s $%d", operatorSQL(v.Operator), *argCount)
-			*args = append(*args, v.Timestamp)
-			*argCount++
-			return condition, nil
-
-		case *primitives.Confidence:
-			// Confidence filter isn't applicable in the context of Aptos
-			return "TRUE", nil
-
-		default:
-			return "", fmt.Errorf("unsupported primitive type: %T", expr.Primitive)
-		}
-	} else {
-		if len(expr.BoolExpression.Expressions) < 2 {
-			return "", fmt.Errorf("boolean expression must have at least 2 expressions")
-		}
-
-		var subConditions []string
-		for _, subExpr := range expr.BoolExpression.Expressions {
-			subCond, err := s.buildSQLCondition(subExpr, args, argCount)
-			if err != nil {
-				return "", err
-			}
-			subConditions = append(subConditions, subCond)
-		}
-
-		operator := " AND "
-		if expr.BoolExpression.BoolOperator == query.OR {
-			operator = " OR "
-		}
-
-		return "(" + strings.Join(subConditions, operator) + ")", nil
-	}
-}
-
-func operatorSQL(op primitives.ComparisonOperator) string {
-	switch op {
-	case primitives.Eq:
-		return "="
-	case primitives.Neq:
-		return "!="
-	case primitives.Gt:
-		return ">"
-	case primitives.Gte:
-		return ">="
-	case primitives.Lt:
-		return "<"
-	case primitives.Lte:
-		return "<="
-	default:
-		// Default to equality if unknown
-		return "="
-	}
 }

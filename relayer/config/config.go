@@ -40,7 +40,7 @@ type WorkflowConfig struct {
 }
 
 type Chain struct {
-	TransactionManager *txm.Config                  `toml:"TransactionManager"`
+	TransactionManager *txm.Config                   `toml:"TransactionManager"`
 	LogPoller          *logpoller.Config             `toml:"LogPoller"`
 	BalanceMonitor     *monitor.GenericBalanceConfig `toml:"BalanceMonitor"`
 	WriteTargetCap     *write_target.Config          `toml:"WriteTargetCap"`

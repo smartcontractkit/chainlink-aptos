@@ -9,6 +9,10 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
+
 	"github.com/smartcontractkit/chainlink-common/pkg/beholder"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities"
 	"github.com/smartcontractkit/chainlink-common/pkg/capabilities/consensus/ocr3/types"
@@ -18,13 +22,11 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
 	"github.com/smartcontractkit/chainlink-common/pkg/utils/tests"
 	"github.com/smartcontractkit/chainlink-protos/cre/go/values"
-	"github.com/stretchr/testify/mock"
-	"github.com/stretchr/testify/require"
-	"go.uber.org/zap/zapcore"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitor"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/report/platform"
-	rtypes "github.com/smartcontractkit/chainlink-aptos/relayer/types"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/write_target/mocks"
 )
 
@@ -164,7 +166,7 @@ func newMockedWriteTarget(t *testing.T, lggr logger.Logger) mockedWriteTarget {
 			ConfirmerPollPeriod: config.MustNewDuration(100 * time.Millisecond),
 			ConfirmerTimeout:    config.MustNewDuration(300 * time.Millisecond),
 		},
-		ChainInfo:        rtypes.ChainInfo{},
+		ChainInfo:        balance.ChainInfo{},
 		Logger:           lggr,
 		Beholder:         bh,
 		ChainService:     cs,

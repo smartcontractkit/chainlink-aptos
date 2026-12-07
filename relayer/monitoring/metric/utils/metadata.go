@@ -4,6 +4,8 @@ import (
 	"encoding/hex"
 
 	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 )
 
 const (
@@ -76,23 +78,22 @@ func (m ExecutionMetadata) decodeWorkflowName() string {
 	return string(bytes)
 }
 
+// ValOrUnknown returns the value if it is not empty, otherwise it returns "unknown".
 // This is needed to avoid issues during exporting OTel metrics to Prometheus
 // For more details see https://smartcontract-it.atlassian.net/browse/INFOPLAT-1349
-// ValOrUnknown returns the value if it is not empty, otherwise it returns "unknown"
+//
+// Deprecated: use balance.ValOrUnknown from chainlink-common/pkg/monitoring/balance.
+//
+//go:fix inline
 func ValOrUnknown(val string) string {
-	if val == "" {
-		return "unknown"
-	}
-	return val
+	return balance.ValOrUnknown(val)
 }
 
 // ValShortOrUnknown returns the short len value if not empty or available, otherwise it returns "unknown"
+//
+// Deprecated: use balance.ValShortOrUnknown from chainlink-common/pkg/monitoring/balance.
+//
+//go:fix inline
 func ValShortOrUnknown(val string, _len int) string {
-	if val == "" || _len <= 0 {
-		return "unknown"
-	}
-	if _len > len(val) {
-		return val
-	}
-	return val[:_len]
+	return balance.ValShortOrUnknown(val, _len)
 }

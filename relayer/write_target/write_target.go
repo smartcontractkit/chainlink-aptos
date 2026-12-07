@@ -26,8 +26,9 @@ import (
 	"github.com/smartcontractkit/chainlink-aptos/relayer/report/platform"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/utils"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
+
 	wt "github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/pb/platform/write-target"
-	rtypes "github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 var (
@@ -65,7 +66,7 @@ type writeTarget struct {
 	capabilities.CapabilityInfo
 
 	config    Config
-	chainInfo rtypes.ChainInfo
+	chainInfo balance.ChainInfo
 
 	lggr logger.Logger
 	// Local beholder client, also hosting the protobuf emitter
@@ -88,7 +89,7 @@ type WriteTargetOpts struct {
 	Config Config
 	// ChainInfo contains the chain information (used as execution context)
 	// TODO: simplify by passing via ChainService.GetChainStatus fn
-	ChainInfo rtypes.ChainInfo
+	ChainInfo balance.ChainInfo
 
 	Logger   logger.Logger
 	Beholder *monitor.BeholderClient

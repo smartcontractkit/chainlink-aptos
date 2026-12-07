@@ -8,18 +8,24 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/beholder"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 
-	"github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/metric/utils"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/prom"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
-// Define a new gauge metric for account balance
+// GaugeAccBalance is a gauge metric for account balance.
+//
+// Deprecated: use the chain-agnostic equivalent in chainlink-common/pkg/monitoring/balance.
+// Note that it mirrors balances to Prometheus as node_balance rather than aptos_account_balance.
 type GaugeAccBalance struct {
 	// account_balance
 	gauge metric.Float64Gauge
 }
 
+// NewGaugeAccBalance creates a new GaugeAccBalance.
+//
+// Deprecated: use the chain-agnostic equivalent in chainlink-common/pkg/monitoring/balance.
+// Note that it mirrors balances to Prometheus as node_balance rather than aptos_account_balance.
 func NewGaugeAccBalance(unitStr string) (*GaugeAccBalance, error) {
 	name := "account_balance"
 	description := "Balance for configured WT account"
@@ -30,7 +36,7 @@ func NewGaugeAccBalance(unitStr string) (*GaugeAccBalance, error) {
 	return &GaugeAccBalance{gauge}, nil
 }
 
-func (g *GaugeAccBalance) Record(ctx context.Context, balance float64, account string, chainInfo types.ChainInfo) {
+func (g *GaugeAccBalance) Record(ctx context.Context, balance float64, account string, chainInfo balance.ChainInfo) {
 	oAttrs := metric.WithAttributeSet(g.GetAttributes(account, chainInfo))
 	g.gauge.Record(ctx, balance, oAttrs)
 
@@ -38,16 +44,16 @@ func (g *GaugeAccBalance) Record(ctx context.Context, balance float64, account s
 	prom.SetAccountBalance(chainInfo, account, balance)
 }
 
-func (g *GaugeAccBalance) GetAttributes(account string, chainInfo types.ChainInfo) attribute.Set {
+func (g *GaugeAccBalance) GetAttributes(account string, chainInfo balance.ChainInfo) attribute.Set {
 	return attribute.NewSet(
 		attribute.String("account", account),
 
 		// Execution Context - Source
-		attribute.String("source_id", utils.ValOrUnknown(account)), // reusing account as source_id
+		attribute.String("source_id", balance.ValOrUnknown(account)), // reusing account as source_id
 		// Execution Context - Chain
-		attribute.String("chain_family_name", utils.ValOrUnknown(chainInfo.ChainFamilyName)),
-		attribute.String("chain_id", utils.ValOrUnknown(chainInfo.ChainID)),
-		attribute.String("network_name", utils.ValOrUnknown(chainInfo.NetworkName)),
-		attribute.String("network_name_full", utils.ValOrUnknown(chainInfo.NetworkNameFull)),
+		attribute.String("chain_family_name", balance.ValOrUnknown(chainInfo.ChainFamilyName)),
+		attribute.String("chain_id", balance.ValOrUnknown(chainInfo.ChainID)),
+		attribute.String("network_name", balance.ValOrUnknown(chainInfo.NetworkName)),
+		attribute.String("network_name_full", balance.ValOrUnknown(chainInfo.NetworkNameFull)),
 	)
 }

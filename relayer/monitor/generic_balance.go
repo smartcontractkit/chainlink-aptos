@@ -7,11 +7,10 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/config"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
 	"github.com/smartcontractkit/chainlink-common/pkg/utils"
-
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 // GenericBalanceConfig defines the balance monitor configuration.
@@ -35,13 +34,19 @@ func (c *GenericBalanceConfig) Resolve() {
 }
 
 // GenericBalanceClient defines the interface for getting account balances.
+//
+// Deprecated: use the chain-agnostic equivalent in chainlink-common/pkg/monitoring/balance.
+// Note that it mirrors balances to Prometheus as node_balance rather than aptos_account_balance.
 type GenericBalanceClient interface {
 	GetAccountBalance(addr string) (float64, error)
 }
 
 // GenericBalanceMonitorOpts contains the options for creating a new balance monitor.
+//
+// Deprecated: use the chain-agnostic equivalent in chainlink-common/pkg/monitoring/balance.
+// Note that it mirrors balances to Prometheus as node_balance rather than aptos_account_balance.
 type GenericBalanceMonitorOpts struct {
-	ChainInfo           types.ChainInfo
+	ChainInfo           balance.ChainInfo
 	ChainNativeCurrency string
 
 	Config                  GenericBalanceConfig
@@ -53,11 +58,10 @@ type GenericBalanceMonitorOpts struct {
 	KeyToAccountMapper func(context.Context, string) (string, error)
 }
 
-// TODO: This implementation is chain-agnotic, so it should be moved to the common package and reused by all chains.
-//   - Solana: /solana/pkg/solana/monitor
-//   - TRON: /tron/relayer/monitor
-//
 // NewGenericBalanceMonitor returns a balance monitoring services.Service which reports the balance of all Keystore accounts.
+//
+// Deprecated: use the chain-agnostic equivalent in chainlink-common/pkg/monitoring/balance.
+// Note that it mirrors balances to Prometheus as node_balance rather than aptos_account_balance.
 func NewGenericBalanceMonitor(opts GenericBalanceMonitorOpts) (services.Service, error) {
 	// Try to create a new gauge for account balance
 	gauge, err := NewGaugeAccBalance(opts.ChainNativeCurrency)
