@@ -38,6 +38,8 @@ These four are every owner-gated function on the forwarder. The adapter delibera
 | `E_UNKNOWN_FORWARDER` | `0x10002` | The target is neither forwarder |
 | `E_SAME_FORWARDER_ADDRESSES` | `0x10003` | Publish-time guard: `@platform == @platform_secondary` |
 | `E_NOT_PUBLISHED_BY_MCMS` | `0x50004` | Publish-time guard: the adapter was not published through `mcms_deployer` |
+| `mcms::mcms_registry` `E_ADDRESS_NOT_REGISTERED` | `0x1000a` | Publish-time: the adapter's code object is not registered with MCMS (published by an EOA, not through `mcms_deployer`). Raised inside `init_module` before `E_NOT_PUBLISHED_BY_MCMS` can be |
+| `mcms::mcms_registry` `E_MISSING_CALLBACK_PARAMS` | `0x30002` | `mcms_entrypoint` was called outside an MCMS-executed operation |
 | `mcms::bcs_stream` `E_NOT_CONSUMED` / `E_OUT_OF_BYTES` | `0x30003` / `0x20002` | Trailing bytes or missing arguments |
 
 Forwarder errors such as `E_NOT_OWNER` and `E_INSUFFICIENT_SIGNERS` pass through unchanged.

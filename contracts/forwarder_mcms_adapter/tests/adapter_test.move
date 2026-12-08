@@ -327,7 +327,7 @@ module forwarder_mcms_adapter::adapter_test {
             owner2 = @owner_secondary
         )
     ]
-    #[expected_failure]
+    #[expected_failure(abort_code = 65537, location = aptos_std::smart_table)]
     fun test_clear_config_primary(
         mcms: &signer,
         adapter_signer: &signer,
@@ -361,7 +361,7 @@ module forwarder_mcms_adapter::adapter_test {
             owner2 = @owner_secondary
         )
     ]
-    #[expected_failure]
+    #[expected_failure(abort_code = 65537, location = aptos_std::smart_table)]
     fun test_clear_config_secondary(
         mcms: &signer,
         adapter_signer: &signer,
