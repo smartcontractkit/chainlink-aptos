@@ -19,11 +19,11 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/ratelimit"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/testutils"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 func TestTxmLocal(t *testing.T) {
@@ -66,7 +66,7 @@ func runTxmTest(t *testing.T, logger logger.Logger, config Config, rpcURL string
 	client, err := aptos.NewNodeClient(rpcURL, 0) // TODO: chainId
 	require.NoError(t, err)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "3",
 		NetworkName:     "testnet",

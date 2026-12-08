@@ -15,22 +15,21 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/chainreader"
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/sqlutil"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
+	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 	ccipconsts "github.com/smartcontractkit/chainlink-common/pkg/types/ccip/consts"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
 	commonutils "github.com/smartcontractkit/chainlink-common/pkg/utils"
 
-	codec0 "github.com/smartcontractkit/chainlink-aptos/codec"
+	"github.com/smartcontractkit/chainlink-aptos/codec"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/db"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/loop"
-	crutils "github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/utils"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/logpoller"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/prom"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/txm"
-	aptos0 "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 )
 
 // Aptos routers have no wrapped-native getter; APT is the native fee token.
@@ -40,7 +39,7 @@ type aptosChainReader struct {
 	types.UnimplementedContractReader
 
 	lggr    logger.Logger
-	config  aptos0.ContractReaderConfig
+	config  aptostypes.ContractReaderConfig
 	dbStore *db.DBStore
 
 	starter             commonutils.StartStopOnce
@@ -61,10 +60,10 @@ var _ types.ContractTypeProvider = &aptosChainReader{}
 
 type ExtendedContractReader interface {
 	types.ContractReader
-	QueryKeyWithMetadata(ctx context.Context, contract types.BoundContract, filter query.KeyFilter, limitAndSort query.LimitAndSort, sequenceDataType any) ([]aptos0.SequenceWithMetadata, error)
+	QueryKeyWithMetadata(ctx context.Context, contract types.BoundContract, filter query.KeyFilter, limitAndSort query.LimitAndSort, sequenceDataType any) ([]aptostypes.SequenceWithMetadata, error)
 }
 
-func NewChainReader(lgr logger.Logger, client aptos.AptosRpcClient, config aptos0.ContractReaderConfig, ds sqlutil.DataSource, poller *logpoller.AptosLogPoller) types.ContractReader {
+func NewChainReader(lgr logger.Logger, client aptos.AptosRpcClient, config aptostypes.ContractReaderConfig, ds sqlutil.DataSource, poller *logpoller.AptosLogPoller) types.ContractReader {
 	lggr := logger.Named(lgr, "AptosChainReader")
 	reader := &aptosChainReader{
 		lggr:                  lggr,
@@ -271,7 +270,7 @@ func (a *aptosChainReader) GetLatestValue(ctx context.Context, readIdentifier st
 		return fmt.Errorf("failed to call view function: %+w", err)
 	}
 
-	if err := crutils.MaybeRenameFields(data, functionConfig.ResultFieldRenames); err != nil {
+	if err := chainreader.MaybeRenameFields(data, functionConfig.ResultFieldRenames); err != nil {
 		return fmt.Errorf("failed to rename function return value fields: %+w", err)
 	}
 
@@ -336,7 +335,7 @@ func (a *aptosChainReader) writeResult(data any, returnVal any) error {
 		return nil
 	}
 
-	return codec0.DecodeAptosJsonValue(data, returnVal)
+	return codec.DecodeAptosJsonValue(data, returnVal)
 }
 
 func (a *aptosChainReader) BatchGetLatestValues(ctx context.Context, request types.BatchGetLatestValuesRequest) (types.BatchGetLatestValuesResult, error) {
@@ -425,7 +424,7 @@ func (a *aptosChainReader) QueryKey(ctx context.Context, contract types.BoundCon
 	if !a.config.IsLoopPlugin {
 		expressions = filter.Expressions
 	} else {
-		convertedExpressions, err := loop.DeserializeExpressions(filter.Expressions)
+		convertedExpressions, err := query.DeserializeExpressions(filter.Expressions)
 		if err != nil {
 			return nil, fmt.Errorf("failed to deserialize QueryKey expressions: %w", err)
 		}
@@ -470,7 +469,7 @@ func (a *aptosChainReader) QueryKey(ctx context.Context, contract types.BoundCon
 	eventHandle := address.String() + "::" + eventModuleName + "::" + eventConfig.EventHandleStructName
 
 	if eventConfig.EventFilterRenames != nil {
-		expressions = crutils.ApplyEventFilterRenames(expressions, eventConfig.EventFilterRenames)
+		expressions = query.ApplyFieldRenames(expressions, eventConfig.EventFilterRenames)
 	}
 
 	dbRecords, err := a.dbStore.QueryEvents(ctx, eventAccountAddress.String(), eventHandle, eventConfig.EventHandleFieldName, expressions, limitAndSort)
@@ -490,7 +489,7 @@ func (a *aptosChainReader) QueryKey(ctx context.Context, contract types.BoundCon
 			eventData = &resultBytes
 		} else {
 			decoded := reflect.New(reflect.TypeOf(sequenceDataType).Elem()).Interface()
-			if err := codec0.DecodeAptosJsonValue(rec.Data, decoded); err != nil {
+			if err := codec.DecodeAptosJsonValue(rec.Data, decoded); err != nil {
 				return nil, fmt.Errorf("failed to decode event data: %w", err)
 			}
 
@@ -525,7 +524,7 @@ func (a *aptosChainReader) QueryKey(ctx context.Context, contract types.BoundCon
 	return sequences, nil
 }
 
-func (a *aptosChainReader) QueryKeyWithMetadata(ctx context.Context, contract types.BoundContract, filter query.KeyFilter, limitAndSort query.LimitAndSort, sequenceDataType any) ([]aptos0.SequenceWithMetadata, error) {
+func (a *aptosChainReader) QueryKeyWithMetadata(ctx context.Context, contract types.BoundContract, filter query.KeyFilter, limitAndSort query.LimitAndSort, sequenceDataType any) ([]aptostypes.SequenceWithMetadata, error) {
 	if sequenceDataType == nil {
 		return nil, errors.New("sequence data type is nil")
 	}
@@ -535,7 +534,7 @@ func (a *aptosChainReader) QueryKeyWithMetadata(ctx context.Context, contract ty
 		return nil, err
 	}
 
-	var enriched []aptos0.SequenceWithMetadata
+	var enriched []aptostypes.SequenceWithMetadata
 	for _, seq := range seqs {
 		eventID, err := strconv.ParseUint(seq.Cursor, 10, 64)
 		if err != nil {
@@ -552,7 +551,7 @@ func (a *aptosChainReader) QueryKeyWithMetadata(ctx context.Context, contract ty
 			return nil, fmt.Errorf("failed to get tx details for version %d: %w", txVersion, err)
 		}
 
-		enriched = append(enriched, aptos0.SequenceWithMetadata{
+		enriched = append(enriched, aptostypes.SequenceWithMetadata{
 			Sequence:  seq,
 			TxVersion: txVersion,
 			TxHash:    tx.Hash(),
@@ -618,7 +617,7 @@ func (a *aptosChainReader) CreateContractType(readName string, forEncoding bool)
 	return &[]byte{}, nil
 }
 
-func (a *aptosChainReader) computeEventAccountAddress(boundAddress aptos.AccountAddress, eventConfig *aptos0.ContractReaderEvent) (aptos.AccountAddress, error) {
+func (a *aptosChainReader) computeEventAccountAddress(boundAddress aptos.AccountAddress, eventConfig *aptostypes.ContractReaderEvent) (aptos.AccountAddress, error) {
 	var eventAccountAddress aptos.AccountAddress
 	if len(eventConfig.EventAccountAddress) == 0 {
 		return boundAddress, nil
@@ -666,7 +665,7 @@ func (a *aptosChainReader) computeEventAccountAddress(boundAddress aptos.Account
 		if err != nil {
 			return eventAccountAddress, fmt.Errorf("failed to call view function: %+w", err)
 		}
-		err = codec0.DecodeAptosJsonValue(data[0], &eventAccountAddress)
+		err = codec.DecodeAptosJsonValue(data[0], &eventAccountAddress)
 		if err != nil {
 			return eventAccountAddress, fmt.Errorf("failed to decode event account address function output: %+w", err)
 		}
