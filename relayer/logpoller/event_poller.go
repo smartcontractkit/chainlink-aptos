@@ -12,6 +12,7 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/chainreader"
 	"github.com/smartcontractkit/chainlink-common/pkg/types"
 
 	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
@@ -374,7 +375,7 @@ eventLoop:
 					continue
 				}
 
-				if err := crutils.RenameMapFields(event.Data, eventConfig.EventFieldRenames); err != nil {
+				if err := chainreader.RenameMapFields(event.Data, eventConfig.EventFieldRenames); err != nil {
 					l.lggr.Errorw("syncEvent: failed to rename event fields", "error", err)
 					continue
 				}

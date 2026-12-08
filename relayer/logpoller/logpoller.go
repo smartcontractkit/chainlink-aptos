@@ -12,12 +12,12 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 	"github.com/smartcontractkit/chainlink-common/pkg/sqlutil"
+	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 	commonutils "github.com/smartcontractkit/chainlink-common/pkg/utils"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/db"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
-	aptos0 "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 )
 
 // eventStore is the narrow DB interface used by syncEvent. The concrete type
@@ -40,7 +40,7 @@ type OldestLedgerVersionProvider interface {
 type moduleInfo struct {
 	name         string
 	address      aptos.AccountAddress
-	eventConfigs map[string]*aptos0.ContractReaderEvent
+	eventConfigs map[string]*aptostypes.ContractReaderEvent
 	refCount     int
 }
 
@@ -50,7 +50,7 @@ type AptosLogPoller struct {
 	evStore   eventStore // narrow interface used by syncEvent; set to dbStore by default
 	config    *Config
 	getClient func() (aptos.AptosRpcClient, error)
-	chainInfo types.ChainInfo
+	chainInfo balance.ChainInfo
 
 	// oldestLedgerVersionProvider, when set, exposes the X-APTOS-LEDGER-OLDEST-VERSION
 	// response header captured by the chain's HeaderCapturingRoundTripper. Used by
@@ -116,7 +116,7 @@ func (l *AptosLogPoller) clearWarned(key string) bool {
 	return false
 }
 
-func NewLogPoller(lggr logger.Logger, chainInfo types.ChainInfo, getClient func() (aptos.AptosRpcClient, error), ds sqlutil.DataSource, cfg *Config) (*AptosLogPoller, error) {
+func NewLogPoller(lggr logger.Logger, chainInfo balance.ChainInfo, getClient func() (aptos.AptosRpcClient, error), ds sqlutil.DataSource, cfg *Config) (*AptosLogPoller, error) {
 	if cfg == nil {
 		tmp := DefaultConfigSet
 		cfg = &tmp
@@ -180,7 +180,7 @@ func (l *AptosLogPoller) Close() error {
 	})
 }
 
-func (l *AptosLogPoller) RegisterModule(ctx context.Context, moduleKey string, address aptos.AccountAddress, name string, eventConfigs map[string]*aptos0.ContractReaderEvent) error {
+func (l *AptosLogPoller) RegisterModule(ctx context.Context, moduleKey string, address aptos.AccountAddress, name string, eventConfigs map[string]*aptostypes.ContractReaderEvent) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -257,7 +257,7 @@ func (l *AptosLogPoller) setEventAccountAddress(cacheKey string, address aptos.A
 	l.lggr.Debugw("Cached event account address", "key", cacheKey, "address", address.String())
 }
 
-func (l *AptosLogPoller) getEventConfig(moduleKey, eventKey string) (aptos.AccountAddress, string, *aptos0.ContractReaderEvent, error) {
+func (l *AptosLogPoller) getEventConfig(moduleKey, eventKey string) (aptos.AccountAddress, string, *aptostypes.ContractReaderEvent, error) {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
@@ -280,6 +280,6 @@ func (l *AptosLogPoller) getEventConfig(moduleKey, eventKey string) (aptos.Accou
 	return eventAccountAddress, eventHandle, eventConfig, nil
 }
 
-func (l *AptosLogPoller) GetChainInfo() types.ChainInfo {
+func (l *AptosLogPoller) GetChainInfo() balance.ChainInfo {
 	return l.chainInfo
 }

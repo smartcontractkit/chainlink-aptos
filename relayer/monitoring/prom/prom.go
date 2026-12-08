@@ -7,9 +7,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	"github.com/smartcontractkit/chainlink-framework/metrics"
 
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
+	"github.com/smartcontractkit/chainlink-framework/metrics"
 )
 
 var (
@@ -84,7 +84,7 @@ var (
 	}, []string{"chainFamily", "chainID", "networkName", "eventHandle", "eventFieldName"})
 )
 
-func SetAccountBalance(chainInfo types.ChainInfo, account string, balance float64) {
+func SetAccountBalance(chainInfo balance.ChainInfo, account string, balance float64) {
 	promAccountBalance.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -99,7 +99,7 @@ func SetAccountBalance(chainInfo types.ChainInfo, account string, balance float6
 	).Set(balance)
 }
 
-func SetClientLatency(chainInfo types.ChainInfo, d time.Duration, request, url string, err error) {
+func SetClientLatency(chainInfo balance.ChainInfo, d time.Duration, request, url string, err error) {
 	promRPCCallLatency.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -110,7 +110,7 @@ func SetClientLatency(chainInfo types.ChainInfo, d time.Duration, request, url s
 	).Observe(float64(d.Milliseconds()))
 }
 
-func ReportEventsInserted(chainInfo types.ChainInfo, event string, isSynthetic bool, count int) {
+func ReportEventsInserted(chainInfo balance.ChainInfo, event string, isSynthetic bool, count int) {
 	promLpEventsInserted.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -120,7 +120,7 @@ func ReportEventsInserted(chainInfo types.ChainInfo, event string, isSynthetic b
 	).Add(float64(count))
 }
 
-func RecordQueryDuration(chainInfo types.ChainInfo, queryType, eventKey string, duration time.Duration) {
+func RecordQueryDuration(chainInfo balance.ChainInfo, queryType, eventKey string, duration time.Duration) {
 	promCRQueryDuration.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -130,7 +130,7 @@ func RecordQueryDuration(chainInfo types.ChainInfo, queryType, eventKey string, 
 	).Observe(float64(duration.Milliseconds()))
 }
 
-func RecordQueryResultSize(chainInfo types.ChainInfo, queryType, eventKey string, count int) {
+func RecordQueryResultSize(chainInfo balance.ChainInfo, queryType, eventKey string, count int) {
 	promCRQueryDataSets.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -143,7 +143,7 @@ func RecordQueryResultSize(chainInfo types.ChainInfo, queryType, eventKey string
 // ReportPrunedOffset increments the pruned offset counter for the given event handle.
 // eventHandle and eventFieldName together uniquely identify a handle — both are required
 // so two handles that share an eventFieldName do not clobber each other's metric series.
-func ReportPrunedOffset(chainInfo types.ChainInfo, eventHandle, eventFieldName string) {
+func ReportPrunedOffset(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) {
 	promLpPrunedOffsetTotal.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -154,7 +154,7 @@ func ReportPrunedOffset(chainInfo types.ChainInfo, eventHandle, eventFieldName s
 }
 
 // ObserveReaderLag records the lag between an event's block timestamp and now.
-func ObserveReaderLag(chainInfo types.ChainInfo, event string, lagSeconds float64) {
+func ObserveReaderLag(chainInfo balance.ChainInfo, event string, lagSeconds float64) {
 	promLpReaderLagSeconds.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -165,7 +165,7 @@ func ObserveReaderLag(chainInfo types.ChainInfo, event string, lagSeconds float6
 
 // ReportEventSequenceGap increments the sequence gap counter by the given gap size.
 // eventHandle and eventFieldName together uniquely identify a handle.
-func ReportEventSequenceGap(chainInfo types.ChainInfo, eventHandle, eventFieldName string, gapSize uint64) {
+func ReportEventSequenceGap(chainInfo balance.ChainInfo, eventHandle, eventFieldName string, gapSize uint64) {
 	promLpEventSequenceGap.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -181,7 +181,7 @@ func ReportEventSequenceGap(chainInfo types.ChainInfo, eventHandle, eventFieldNa
 // eventHandle and eventFieldName together uniquely identify a handle — both are required
 // so clearing one handle's warning does not clear another handle that shares the same
 // eventFieldName.
-func SetPrunedWarning(chainInfo types.ChainInfo, eventHandle, eventFieldName string, active bool) {
+func SetPrunedWarning(chainInfo balance.ChainInfo, eventHandle, eventFieldName string, active bool) {
 	val := 0.0
 	if active {
 		val = 1.0
@@ -197,7 +197,7 @@ func SetPrunedWarning(chainInfo types.ChainInfo, eventHandle, eventFieldName str
 
 // ReportFatalError increments the fatal-error counter for the given event handle.
 // eventHandle and eventFieldName together uniquely identify a handle.
-func ReportFatalError(chainInfo types.ChainInfo, eventHandle, eventFieldName string) {
+func ReportFatalError(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) {
 	promLpFatalErrorTotal.WithLabelValues(
 		chainInfo.ChainFamilyName,
 		chainInfo.ChainID,
@@ -213,28 +213,28 @@ func ReportFatalError(chainInfo types.ChainInfo, eventHandle, eventFieldName str
 
 // PrunedWarningActiveValue returns the current value of aptos_log_poller_pruned_warning_active
 // for the given labels. For use in tests only.
-func PrunedWarningActiveValue(chainInfo types.ChainInfo, eventHandle, eventFieldName string) float64 {
+func PrunedWarningActiveValue(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) float64 {
 	return testutil.ToFloat64(promLpPrunedWarningActive.WithLabelValues(
 		chainInfo.ChainFamilyName, chainInfo.ChainID, chainInfo.NetworkName, eventHandle, eventFieldName))
 }
 
 // PrunedOffsetTotalValue returns the current value of aptos_log_poller_pruned_offset_total
 // for the given labels. For use in tests only.
-func PrunedOffsetTotalValue(chainInfo types.ChainInfo, eventHandle, eventFieldName string) float64 {
+func PrunedOffsetTotalValue(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) float64 {
 	return testutil.ToFloat64(promLpPrunedOffsetTotal.WithLabelValues(
 		chainInfo.ChainFamilyName, chainInfo.ChainID, chainInfo.NetworkName, eventHandle, eventFieldName))
 }
 
 // EventSequenceGapValue returns the current value of aptos_log_poller_event_sequence_gap
 // for the given labels. For use in tests only.
-func EventSequenceGapValue(chainInfo types.ChainInfo, eventHandle, eventFieldName string) float64 {
+func EventSequenceGapValue(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) float64 {
 	return testutil.ToFloat64(promLpEventSequenceGap.WithLabelValues(
 		chainInfo.ChainFamilyName, chainInfo.ChainID, chainInfo.NetworkName, eventHandle, eventFieldName))
 }
 
 // FatalErrorTotalValue returns the current value of aptos_log_poller_fatal_error_total
 // for the given labels. For use in tests only.
-func FatalErrorTotalValue(chainInfo types.ChainInfo, eventHandle, eventFieldName string) float64 {
+func FatalErrorTotalValue(chainInfo balance.ChainInfo, eventHandle, eventFieldName string) float64 {
 	return testutil.ToFloat64(promLpFatalErrorTotal.WithLabelValues(
 		chainInfo.ChainFamilyName, chainInfo.ChainID, chainInfo.NetworkName, eventHandle, eventFieldName))
 }

@@ -8,13 +8,14 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk/api"
 	"golang.org/x/sync/semaphore"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
+
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/prom"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 type rateLimitedClient struct {
 	client    *aptos.NodeClient
-	chainInfo types.ChainInfo
+	chainInfo balance.ChainInfo
 	baseURL   string
 
 	sem     *semaphore.Weighted
@@ -23,7 +24,7 @@ type rateLimitedClient struct {
 
 var _ aptos.AptosRpcClient = &rateLimitedClient{}
 
-func NewRateLimitedClient(client *aptos.NodeClient, chainInfo types.ChainInfo, baseURL string, maxConcurrent int64, timeout time.Duration) *rateLimitedClient {
+func NewRateLimitedClient(client *aptos.NodeClient, chainInfo balance.ChainInfo, baseURL string, maxConcurrent int64, timeout time.Duration) *rateLimitedClient {
 	return &rateLimitedClient{
 		client:    client,
 		chainInfo: chainInfo,

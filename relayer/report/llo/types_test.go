@@ -4,8 +4,9 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/smartcontractkit/chainlink-aptos/relayer/report/llo"
 	"github.com/stretchr/testify/require"
+
+	"github.com/smartcontractkit/chainlink-aptos/relayer/report/llo"
 )
 
 func TestDecodeFeedReport(t *testing.T) {

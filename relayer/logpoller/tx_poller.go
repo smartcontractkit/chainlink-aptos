@@ -11,6 +11,7 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/chainreader"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
 
@@ -325,7 +326,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			}
 
 			if eventConfig.EventFieldRenames != nil {
-				if err := crutils.RenameMapFields(executionStateChanged, eventConfig.EventFieldRenames); err != nil {
+				if err := chainreader.RenameMapFields(executionStateChanged, eventConfig.EventFieldRenames); err != nil {
 					l.lggr.Errorw("Failed to rename synthetic event fields", "error", err)
 					continue
 				}

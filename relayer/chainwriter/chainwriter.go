@@ -12,23 +12,23 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	commontypes "github.com/smartcontractkit/chainlink-common/pkg/types"
+	aptostypes "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 	"github.com/smartcontractkit/chainlink-common/pkg/utils"
 
 	crutils "github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/utils"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/txm"
-	aptos0 "github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 )
 
 type aptosChainWriter struct {
 	logger    logger.Logger
 	txm       *txm.AptosTxm
 	feeClient aptos.AptosRpcClient
-	config    aptos0.ContractWriterConfig
+	config    aptostypes.ContractWriterConfig
 
 	starter utils.StartStopOnce
 }
 
-func NewChainWriter(lgr logger.Logger, feeClient aptos.AptosRpcClient, txm *txm.AptosTxm, config aptos0.ContractWriterConfig) commontypes.ContractWriter {
+func NewChainWriter(lgr logger.Logger, feeClient aptos.AptosRpcClient, txm *txm.AptosTxm, config aptostypes.ContractWriterConfig) commontypes.ContractWriter {
 	return &aptosChainWriter{
 		logger:    logger.Named(lgr, "AptosChainWriter"),
 		txm:       txm,
@@ -63,7 +63,7 @@ func (a *aptosChainWriter) Close() error {
 	})
 }
 
-func convertFunctionParams(argMap map[string]any, params []aptos0.FunctionParam) ([]string, []any, error) {
+func convertFunctionParams(argMap map[string]any, params []aptostypes.FunctionParam) ([]string, []any, error) {
 	types := make([]string, len(params))
 	values := make([]any, len(params))
 
@@ -181,11 +181,11 @@ func (a *aptosChainWriter) GetFeeComponents(ctx context.Context) (*commontypes.C
 
 	var fee uint64
 	switch a.config.FeeStrategy {
-	case aptos0.DeprioritizedFeeStrategy:
+	case aptostypes.DeprioritizedFeeStrategy:
 		fee = estimation.DeprioritizedGasEstimate
-	case aptos0.PrioritizedFeeStrategy:
+	case aptostypes.PrioritizedFeeStrategy:
 		fee = estimation.PrioritizedGasEstimate
-	case aptos0.DefaultFeeStrategy:
+	case aptostypes.DefaultFeeStrategy:
 		fee = estimation.GasEstimate
 	default:
 		return nil, fmt.Errorf("invalid fee strategy: %d", a.config.FeeStrategy)
