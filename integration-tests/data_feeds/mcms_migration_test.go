@@ -321,7 +321,7 @@ func TestMCMSMigration(t *testing.T) {
 	seqBytes, err := bcs.SerializeU64(seq + 1)
 	require.NoError(t, err)
 	address := account.Address.NamedObjectAddress(append(seed, seqBytes...))
-	baseline, err := compile.CompilePackage(contracts.DataFeedsPreMigration, map[string]aptos.AccountAddress{
+	baseline, err := compile.CompilePackage(contracts.DataFeedsPreMCMS, map[string]aptos.AccountAddress{
 		"data_feeds":         address,
 		"owner":              account.Address,
 		"platform":           first,

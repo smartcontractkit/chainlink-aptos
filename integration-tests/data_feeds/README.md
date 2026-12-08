@@ -1,7 +1,7 @@
 # Data Feeds MCMS tests
 
 `TestMCMSMigration` starts with the pre-MCMS package in
-`contracts/data-feeds/legacy/data-feeds-pre-migration`. It deploys that package,
+`contracts/data-feeds/legacy/data-feeds-pre-mcms-c0b9fb2`. It deploys that package,
 upgrades it to the current package, and tests the complete MCMS migration.
 
 `TestMCMSFreshDeployment` publishes the current package to a new code object and
