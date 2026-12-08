@@ -64,3 +64,67 @@ mcms: { mcmsAction: schedule, minDelay: 0s }
 
 - **Unit:** `go test ./cre/` in `deployment`, covering signer resolution, zones, and validation.
 - **Lifecycle:** `integration-tests/deployment/cre`. It runs the whole flow on an Aptos localnet, which needs Docker and the Aptos CLI.
+
+## Forwarder code objects (upgrade authority)
+
+Each forwarder package is published to a code object. **Whoever owns that object can upgrade the forwarder, which bypasses every owner check.** Forwarder *state* ownership (config) and *code object* ownership (upgrades) are separate and are handed over separately:
+
+| | State ownership (config) | Code object (upgrades) |
+|---|---|---|
+| Moved by | `forwarder::transfer_ownership` + `accept_ownership` | `0x1::object::transfer` |
+| MCMS-side owner | `adapter::mcms_owner_address()` | `mcms_registry::get_preexisting_code_object_owner_address(F)`, a **different** address |
+| Changesets | `TransferForwarderOwnership` / `AcceptForwarderOwnership` | not yet implemented (see TODO) |
+
+On Aptos an object transfer is always **one step**: the current owner signs `object::transfer` and the object moves immediately. There is no accept on Aptos. The two directions still look different, because of who can sign and what `mcms_registry` checks.
+
+### Into MCMS (deployer key or native multisig → MCMS)
+
+1. The current owner signs `0x1::object::transfer_call(F, get_preexisting_code_object_owner_address(F))`. The object moves immediately; nothing needs accepting.
+2. An MCMS proposal runs `mcms_registry::create_owner_for_preexisting_code_object(F)`. **This is a registration, not an accept:** it creates that owner as a resource account inside MCMS and records `F` → owner, so `mcms_deployer` can later sign upgrades of `F`. Until it runs, the object is held by an address nobody can sign for.
+
+Upgrades then go through MCMS proposals: `mcms_deployer::stage_code_chunk*`, ending with `stage_code_chunk_and_upgrade_object_code(F)`. The package's `upgrade_policy` is `compatible`, so public function signatures and existing struct layouts must not change.
+
+Check: `mcms_registry::is_owned_code_object(F)` returns true.
+
+### Out of MCMS (MCMS → deployer key)
+
+The object is held by an account whose signer only `mcms_registry` can produce. `mcms_registry` wraps the one-step transfer in a three-step flow, so that the new owner has to prove it controls the destination:
+
+1. MCMS proposal: `mcms_registry::transfer_code_object(F, <new owner>)`.
+2. **The new owner** signs `mcms_registry::accept_code_object(F)` directly.
+3. MCMS proposal: `mcms_registry::execute_code_object_transfer(F, <new owner>)`. It must name the same new owner as step 1 (`E_NEW_OWNER_MISMATCH`), and it fails unless step 2 happened (`E_TRANSFER_NOT_ACCEPTED`).
+
+This requires `F` to be registered and held by its registered owner, with ungated transfer allowed. The registration stays afterwards. To hand the object back to MCMS later, one `object::transfer_call(F, get_preexisting_code_object_owner_address(F))` is enough; registering again would abort with `E_OWNER_ALREADY_REGISTERED`.
+
+### Pitfall: wrong destination
+
+Sending the code object to `adapter::mcms_owner_address()` instead of `get_preexisting_code_object_owner_address(F)` leaves it **un-upgradable**:
+- `F` is not registered;
+- the registry can only register `F` to a fresh derived account, never to the adapter's owner;
+- `transfer_code_object` and `execute_code_object_transfer` require the registered owner to hold the object.
+
+Recovering needs an MCMS upgrade of the adapter that moves the object to the right address. This happened to the staging zone-b forwarder (`0xf1099f13…2fdd3`, held by `0xd5ad6579…e6f6`).
+
+### TODO
+
+Changesets (this branch):
+- [ ] `RegisterForwarderCodeObjects`: MCMS proposal running `create_owner_for_preexisting_code_object(F)` for the selected zones. Preconditions: the object is held by `get_preexisting_code_object_owner_address(F)`, and `F` is not yet registered. Optionally, an option on `AcceptForwarderOwnership` that adds these calls to the same proposal as the state accept.
+- [ ] `TransferForwarderCodeObject`: MCMS proposal running `transfer_code_object(F, to)`. Preconditions: `F` is registered, held by its registered owner, and allows ungated transfer.
+- [ ] `ExecuteForwarderCodeObjectTransfer`: MCMS proposal running `execute_code_object_transfer(F, to)`. Precondition: a pending transfer to `to` exists and has been accepted.
+- [ ] `UpgradeForwarder`: compile the zone's package with `platform` = the forwarder address, then propose `CreateChunksAndStage(…, &F)`. Precondition: `is_owned_code_object(F)`.
+- [ ] Encode the calls with the MCMS bindings (`MCMSRegistry().Encoder()…`) and `utils.GenerateMCMSTx`, targeting the MCMS address.
+- [ ] Integration test (`integration-tests/deployment/cre`): transfer in → register → upgrade → hand out (transfer → accept → execute) → hand back.
+
+Pipelines (chainlink-deployments, `data-feeds-cre-staging`):
+- [ ] A resolver, a `manager.Register` entry, and a `pipelines.go` entry for each changeset above. One input file per PR.
+
+Staging run (zone-a `0x516e771e…f9c99`, staging MCMS `0x71a4f21e…6d34`):
+- [ ] The current owner signs `object::transfer_call(0x516e…, 0x31121c0cc7a8a3f332a3f33178fbbf5360a08a12bb44ec9c79ac40c26ff65d34)`.
+- [ ] Register through MCMS, then check that `is_owned_code_object(0x516e…)` is true.
+- [ ] A small compatible upgrade through MCMS. `upgrade_number` should go from 0 to 1, and reports should keep landing.
+- [ ] Optional: hand the object out to the deployer and back again.
+- [ ] Zone-b: decide whether to leave its code object frozen or recover it through an adapter upgrade.
+
+Prod (`data-feeds-cre-prod`):
+- [ ] Compute `get_preexisting_code_object_owner_address(F)` against the **prod** MCMS for each prod forwarder, after that MCMS is deployed.
+- [ ] Each native multisig handover sends both transactions: `transfer_ownership(adapter owner)` and `object::transfer_call(F, preexisting owner)`. Then one MCMS proposal accepts state ownership and registers the code objects.
