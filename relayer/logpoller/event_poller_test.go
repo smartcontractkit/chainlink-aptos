@@ -8,19 +8,19 @@ import (
 	"testing"
 	"time"
 
-	aptos "github.com/aptos-labs/aptos-go-sdk"
+	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 	"github.com/patrickmn/go-cache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/config"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader/db"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitor/mocks"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitoring/prom"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 // fakeOldestLedgerVersionProvider is a test double for OldestLedgerVersionProvider.
@@ -124,7 +124,7 @@ func buildPoller(t *testing.T, client aptos.AptosRpcClient, store *fakeEventStor
 		getClient: func() (aptos.AptosRpcClient, error) {
 			return client, nil
 		},
-		chainInfo: types.ChainInfo{
+		chainInfo: balance.ChainInfo{
 			ChainFamilyName: "aptos",
 			ChainID:         "test-chain",
 			NetworkName:     "test-net",

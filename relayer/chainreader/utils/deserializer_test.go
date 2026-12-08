@@ -121,7 +121,7 @@ func TestDeserializeExecutionReport(t *testing.T) {
 						Amount:            big.NewInt(99999),
 					}},
 				},
-				OffchainTokenData: [][]byte{[]byte{}, []byte{0x33, 0x44}},
+				OffchainTokenData: [][]byte{{}, {0x33, 0x44}},
 				Proofs:            [][]byte{common.HexToHash("0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef").Bytes()},
 			},
 			wantErr: assert.NoError,

@@ -28,4 +28,4 @@ move-clean: ## Cleans all Move build artifacts
 
 .PHONY: gomodtidy
 gomodtidy: ## Run go mod tidy on all modules.
-	go run github.com/jmank88/gomods@v0.1.7 tidy
+	go run github.com/jmank88/gomods@v0.1.8 tidy

@@ -7,16 +7,16 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 	"github.com/smartcontractkit/chainlink-common/pkg/services"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
 
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/utils"
 )
 
 // BalanceMonitorOpts contains the options for creating a new Aptos account balance monitor.
 type BalanceMonitorOpts struct {
-	ChainInfo types.ChainInfo
+	ChainInfo balance.ChainInfo
 
 	Config    GenericBalanceConfig
 	Logger    logger.Logger

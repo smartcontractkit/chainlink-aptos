@@ -25,10 +25,10 @@ import (
 
 	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/smartcontractkit/chainlink-common/pkg/loop"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
 
 	"github.com/smartcontractkit/chainlink-aptos/relayer/ratelimit"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/testutils"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/utils"
 )
 
@@ -141,7 +141,7 @@ func runMultisigTest(t *testing.T, logger logger.Logger, rpcURL string, keystore
 	client, err := aptos.NewNodeClient(rpcURL, 0)
 	require.NoError(t, err)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "3",
 		NetworkName:     "testnet",
@@ -597,7 +597,7 @@ func runMultisigTest(t *testing.T, logger logger.Logger, rpcURL string, keystore
 		proposerMultisig := GetMultisigForRole(t, mcmsAddress, client, role)
 		logger.Debugw("Proposer multisig", "multisig", proposerMultisig.String())
 
-		paramValues := [][]byte{[]byte{role}}
+		paramValues := [][]byte{{role}}
 		viewPayload := CreateViewPayload(mcmsAddress, "mcms", "get_config", []aptos.TypeTag{}, paramValues)
 		data, err := client.View(viewPayload)
 		require.NoError(t, err)
