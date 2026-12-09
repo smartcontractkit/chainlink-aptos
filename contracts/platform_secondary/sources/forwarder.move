@@ -389,13 +389,6 @@ module platform_secondary::forwarder {
     }
 
     #[test_only]
-    public fun test_dispatch(
-        receiver: address, metadata: vector<u8>, data: vector<u8>
-    ) {
-        dispatch(receiver, metadata, data);
-    }
-
-    #[test_only]
     public fun init_module_for_testing(publisher: &signer) {
         init_module(publisher);
     }
