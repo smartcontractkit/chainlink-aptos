@@ -24,11 +24,7 @@ require (
 	github.com/smartcontractkit/chainlink-protos/job-distributor v0.20.1-0.20260701185448-696c075849ea
 	github.com/smartcontractkit/mcms v0.55.3-0.20260924131108-702d781252f8
 	github.com/stretchr/testify v1.12.1
-<<<<<<< HEAD
-	golang.org/x/sync v0.24.0
-=======
 	golang.org/x/sync v0.25.0
->>>>>>> b9d912311c8996033e40339de5acb579943dbb88
 	google.golang.org/grpc v1.85.0
 )
 

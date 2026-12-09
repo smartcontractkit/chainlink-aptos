@@ -207,6 +207,39 @@ func Test_ForwarderGovernance(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, adapterOwner, owner, "zone-a stays with MCMS")
 	})
+
+	t.Run("register zone-a code object with MCMS, then transfer it", func(t *testing.T) {
+		registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
+		codeObjectOwner, err := registry.GetPreexistingCodeObjectOwnerAddress(nil, primaryAddr)
+		require.NoError(t, err)
+		require.NotEqual(t, adapterOwner, codeObjectOwner, "code object owner is not the adapter's owner account")
+
+		cfg := cre.RegisterForwarderCodeObjectsConfig{ChainSelector: selector, Zones: []cre.Zone{cre.ZoneA}, TimelockConfig: *timelock}
+		var out cldf.ChangesetOutput
+		env, out = apply(t, env, cre.RegisterForwarderCodeObjects{}, cfg)
+		execute(t, env, out)
+
+		registered, err := registry.GetRegisteredOwnerAddress(nil, primaryAddr)
+		require.NoError(t, err)
+		require.Equal(t, codeObjectOwner, registered)
+		require.ErrorContains(t, cre.RegisterForwarderCodeObjects{}.VerifyPreconditions(env, cfg), "already registered")
+
+		// Registered but not yet transferred: MCMS cannot upgrade yet.
+		owned, err := registry.IsOwnedCodeObject(nil, primaryAddr)
+		require.NoError(t, err)
+		require.False(t, owned)
+
+		object := bind.NewBoundContract(aptos.AccountOne, "", "object", chain.Client)
+		module, fn, typeTags, args, err := object.Encode("transfer_call", nil, []string{"address", "address"}, []any{primaryAddr, codeObjectOwner})
+		require.NoError(t, err)
+		tx, err := object.Transact(&bind.TransactOpts{Signer: chain.DeployerSigner}, module, fn, typeTags, args)
+		require.NoError(t, err)
+		require.NoError(t, chain.Confirm(tx.Hash))
+
+		owned, err = registry.IsOwnedCodeObject(nil, primaryAddr)
+		require.NoError(t, err)
+		require.True(t, owned, "MCMS can now upgrade zone-a")
+	})
 }
 
 // apply runs a changeset (preconditions + apply) and merges its datastore output into env. Its
