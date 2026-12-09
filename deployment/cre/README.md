@@ -114,11 +114,12 @@ Built (changesets in this package, pipelines in chainlink-deployments `data-feed
   - **Preconditions:** MCMS owns itself; `F` hosts the zone's package; `F` is not yet registered.
   - **No transfer needed first.** Register first, then transfer, so the object never sits at an address MCMS cannot sign for.
   - **Log:** each zone's `codeObjectOwner`, the `transfer_call` target.
-- [x] `UpgradeForwarder` (pipeline `aptos_forwarder_upgrade`): compiles the zone's package from this repository at the forwarder's address and proposes `CreateChunksAndStage(…, &F)`, with a staging-area cleanup if needed.
-  - **Preconditions:** MCMS owns itself; `is_owned_code_object(F)` is true.
+- [x] `UpgradeForwarder` (pipeline `aptos_forwarder_upgrade`): compiles the zone's package from this repository at the forwarder's address, then upgrades it in one of two modes:
+  - **MCMS mode** (`mcms` set): proposes `CreateChunksAndStage(…, &F)`, with a staging-area cleanup if needed. Preconditions: MCMS owns itself; `is_owned_code_object(F)` is true.
+  - **Direct mode** (`mcms` unset): the deployer upgrades directly (`bind.UpgradePackageToObject`, chunked through LargePackages when large). Precondition: the deployer owns the code object. A native-multisig owner upgrades with its own tooling.
   - **Upgrade policy is compatible:** keep public signatures and struct layouts.
   - **Testing the path:** re-publishing unchanged code is a valid upgrade (`upgrade_number` +1).
-- [x] Integration test (`integration-tests/deployment/cre`): register → deployer `transfer_call` → `is_owned_code_object` → upgrade (`upgrade_number` 0 → 1, state kept, config still set through MCMS). Refusals: registering twice, upgrading an unregistered forwarder.
+- [x] Integration test (`integration-tests/deployment/cre`): register → deployer `transfer_call` → `is_owned_code_object` → MCMS upgrade (`upgrade_number` 0 → 1, state kept, config still set through MCMS); direct upgrade of a deployer-owned forwarder. Refusals: registering twice, an MCMS upgrade of an unregistered forwarder, a direct upgrade of an MCMS-owned forwarder.
 
 Not built: moving a code object back out of MCMS. Only needed to test or perform a hand-back; until then, the calls can be proposed manually.
 - [ ] `TransferForwarderCodeObject`: an MCMS proposal running `mcms_registry::transfer_code_object(F, to)`. Preconditions: `F` is registered, held by its registered owner, and allows ungated transfer.
