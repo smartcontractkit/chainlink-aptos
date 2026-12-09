@@ -63,7 +63,7 @@ Whoever controls a forwarder's config controls what it writes on-chain. That is 
 
 | Path | Why only MCMS |
 |---|---|
-| `mcms_registry::get_callback_params` (used by `mcms_entrypoint`) | Returns the signer only while `ExecutingCallbackParams` exists for this owner account. That is created only by `start_dispatch`, which is `friend`-only (`mcms::mcms`, `mcms_deployer`), so it runs only inside `mcms::execute` of a signed, quorum-approved root. The params are consumed on read, and they require the `McmsCallback` proof type, which only this module can construct. Tests: `test_entrypoint_not_callable_outside_dispatch`, `test_other_module_cannot_take_signer_during_dispatch`. |
+| `mcms_registry::get_callback_params` (used by `mcms_entrypoint`) | Returns the signer only while `ExecutingCallbackParams` exists for this owner account. That is created only by `start_dispatch`, which is `friend`-only (`mcms::mcms`, `mcms_deployer`), so it runs only inside `mcms::execute` of a signed, quorum-approved root. The params are consumed on read, and they require the `McmsCallback` proof type, which only this module can construct. Tests:  `test_other_module_cannot_take_signer_during_dispatch`. |
 | `mcms_registry::get_signer_for_code_object_upgrade` | `friend`-only. It is used solely by `mcms_deployer` to upgrade code, inside an MCMS op. |
 | The signer capability itself | Stored in `OwnerRegistration` under the resource account; only `mcms_registry` can read it. The account was created by `@mcms` as a resource account and has no private key. |
 | **Upgrading the adapter** to new code that misuses the signer during a legitimate MCMS op | **Upgrade authority is MCMS-only.** `init_module` aborts with `E_NOT_PUBLISHED_BY_MCMS` unless the adapter's code object is owned by MCMS, which is only true when it is published through `mcms_deployer`. An EOA-published copy cannot be initialized, so no EOA ever holds upgrade rights. Any later upgrade is itself an `mcms_deployer` op behind a proposal. Test: `test_init_requires_mcms_published_code`. |
@@ -77,8 +77,22 @@ The forwarder's own validation still applies. The adapter holds no state, has no
 
 **Trust that remains outside this package:**
 - **The MCMS configuration.** Signers, quorum, and especially the **bypasser** role, which executes without the timelock delay, are now the security boundary for forwarder config. Use a production quorum and decide deliberately who may bypass.
+<<<<<<< HEAD
 - **The forwarder code objects.** Until each forwarder's code object is handed to MCMS (see below), whoever owns it can upgrade the forwarder itself, which bypasses any owner check.
 - **The handover target.** The native multisig must call `transfer_ownership` with exactly `adapter::mcms_owner_address()`. Check this before signing.
+=======
+<<<<<<< HEAD
+- **The forwarder code objects.** Until each forwarder's code object is handed to MCMS (see below), whoever owns it can upgrade the forwarder itself, which bypasses any owner check.
+- **The handover target.** The native multisig must call `transfer_ownership` with exactly `adapter::mcms_owner_address()`. Check this before signing.
+=======
+- **The forwarder code objects.** Whoever owns a forwarder's code object can upgrade the forwarder itself, which bypasses any owner check. The handover below moves the code objects to MCMS together with forwarder ownership. Until it completes, the previous owner keeps upgrade authority.
+- **The handover targets.** There are two different addresses; check both before signing:
+  - forwarder ownership goes to `adapter::mcms_owner_address()`;
+  - each code object goes to `mcms_registry::get_preexisting_code_object_owner_address(F)`.
+
+  Sending a code object to `adapter::mcms_owner_address()` instead leaves it un-upgradable: MCMS can neither upgrade nor move it, because only a code object registered with `mcms_registry` can be upgraded.
+>>>>>>> 35d5db4ad649ae6fc472f1492a1a8ed17fe0cdcb
+>>>>>>> b9d912311c8996033e40339de5acb579943dbb88
 
 ## Deploying and handing over
 
@@ -86,6 +100,10 @@ This sequence was proven on testnet with dummy forwarders; see `integration-test
 
 1. **MCMS must own itself.** `mcms_deployer` checks that its caller (`@mcms`) is the MCMS owner. If needed: `mcms_account::transfer_ownership_to_self`, then an MCMS proposal runs `mcms_account::accept_ownership`.
 2. **Publish the adapter through MCMS.** Pick a seed, compile with `forwarder_mcms_adapter = get_new_code_object_address(seed)`, and propose the `mcms_deployer::stage_code_chunk*` ops (`deployment/ccip/utils.CreateChunksAndStage`). The adapter's code is then owned by its MCMS owner account (`get_new_code_object_owner_address(seed)`, the same account as `mcms_owner_address()`). No externally owned account (EOA) ever owns it.
+<<<<<<< HEAD
+=======
+<<<<<<< HEAD
+>>>>>>> b9d912311c8996033e40339de5acb579943dbb88
 3. **The current forwarder owner (native multisig)** calls `forwarder::transfer_ownership(adapter::mcms_owner_address())` on each forwarder.
 4. **One MCMS proposal** calls `adapter::accept_ownership(@platform)` and `adapter::accept_ownership(@platform_secondary)`.
 
@@ -96,6 +114,26 @@ The forwarders' **code objects** (upgrade authority) are a separate handover:
 2. `mcms_registry::create_owner_for_preexisting_code_object(F)` registers that owner.
 
 Upgrades then go through `mcms_deployer::stage_code_chunk_and_upgrade_object_code`.
+<<<<<<< HEAD
+=======
+=======
+3. **The current forwarder owner (native multisig)** sends two transactions for each forwarder `F`:
+   - `F::forwarder::transfer_ownership(adapter::mcms_owner_address())`, for config ownership;
+   - `0x1::object::transfer_call(F, mcms_registry::get_preexisting_code_object_owner_address(F))`, for upgrade authority. This transfer completes immediately; there is no accept step.
+4. **One MCMS proposal** completes the handover for both forwarders:
+   - `adapter::accept_ownership(@platform)` and `adapter::accept_ownership(@platform_secondary)`;
+   - `mcms_registry::create_owner_for_preexisting_code_object(@platform)` and `(@platform_secondary)`. Each one registers the account the code object was sent to, so that `mcms_deployer` can sign for it.
+
+After step 4:
+- **Config:** `set_config` / `clear_config` go through MCMS proposals via the adapter.
+- **Upgrades:** go through MCMS proposals via `mcms_deployer::stage_code_chunk*`, ending with `stage_code_chunk_and_upgrade_object_code(F)`.
+- **Check:** each forwarder's `get_owner()` returns `adapter::mcms_owner_address()`, and `mcms_registry::is_owned_code_object(F)` returns true.
+
+**Moving away from MCMS later:**
+- **Config ownership:** call `adapter::transfer_ownership(<forwarder>, <new owner>)`; the new owner then accepts directly.
+- **Code objects:** use the registry's three-step flow: `mcms_registry::transfer_code_object`, then `accept_code_object`, then `execute_code_object_transfer`.
+>>>>>>> 35d5db4ad649ae6fc472f1492a1a8ed17fe0cdcb
+>>>>>>> b9d912311c8996033e40339de5acb579943dbb88
 
 ## Tests
 

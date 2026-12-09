@@ -2,16 +2,18 @@ package loop
 
 import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
-
-	"github.com/smartcontractkit/chainlink-aptos/codec/loop"
 )
 
-// Deprecated: use loop.SerializeExpressions
+// Deprecated: use query.SerializeExpressions
+//
+//go:fix inline
 func SerializeExpressions(exprs []query.Expression) ([]query.Expression, error) {
-	return loop.SerializeExpressions(exprs)
+	return query.SerializeExpressions(exprs)
 }
 
-// Deprecated: use loop.DeserializeExpressions
+// Deprecated: use query.DeserializeExpressions
+//
+//go:fix inline
 func DeserializeExpressions(exprs []query.Expression) ([]query.Expression, error) {
-	return loop.DeserializeExpressions(exprs)
+	return query.DeserializeExpressions(exprs)
 }

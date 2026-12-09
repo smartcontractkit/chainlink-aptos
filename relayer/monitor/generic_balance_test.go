@@ -6,14 +6,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/smartcontractkit/chainlink-common/pkg/config"
-	"github.com/smartcontractkit/chainlink-common/pkg/logger"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/config"
+	"github.com/smartcontractkit/chainlink-common/pkg/logger"
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
+
 	"github.com/smartcontractkit/chainlink-aptos/relayer/monitor/mocks"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 )
 
 // mockBalanceClient implements GenericBalanceClient for testing.
@@ -35,7 +36,7 @@ func testOpts(t *testing.T) GenericBalanceMonitorOpts {
 	ks.EXPECT().Accounts(mock.Anything).Return([]string{"key1"}, nil).Maybe()
 
 	return GenericBalanceMonitorOpts{
-		ChainInfo:           types.ChainInfo{ChainFamilyName: "aptos", ChainID: "testnet", NetworkName: "testnet", NetworkNameFull: "aptos-testnet"},
+		ChainInfo:           balance.ChainInfo{ChainFamilyName: "aptos", ChainID: "testnet", NetworkName: "testnet", NetworkNameFull: "aptos-testnet"},
 		ChainNativeCurrency: "APT",
 		Config:              GenericBalanceConfig{BalancePollPeriod: config.MustNewDuration(100 * time.Millisecond)},
 		Logger:              logger.Test(t),

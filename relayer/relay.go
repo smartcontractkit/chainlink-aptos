@@ -14,11 +14,12 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types/core"
 	"github.com/smartcontractkit/chainlink-common/pkg/utils"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
+
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chain"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainreader"
 	"github.com/smartcontractkit/chainlink-aptos/relayer/chainwriter"
 	write_target "github.com/smartcontractkit/chainlink-aptos/relayer/write_target/aptos"
-	"github.com/smartcontractkit/chainlink-common/pkg/types/aptos"
 )
 
 var _ types.AptosService = (*relayer)(nil)

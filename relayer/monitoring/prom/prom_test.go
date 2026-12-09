@@ -7,17 +7,17 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
-	clmetrics "github.com/smartcontractkit/chainlink-framework/metrics"
-
-	"github.com/smartcontractkit/chainlink-aptos/relayer/types"
 	"github.com/stretchr/testify/require"
+
+	"github.com/smartcontractkit/chainlink-common/pkg/monitoring/balance"
+	clmetrics "github.com/smartcontractkit/chainlink-framework/metrics"
 )
 
 func TestSetAccountBalance(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(promAccountBalance)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "1",
 		NetworkName:     "mainnet",
@@ -54,7 +54,7 @@ func TestSetClientLatency(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(promRPCCallLatency)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "123",
 		NetworkName:     "testnet",
@@ -104,7 +104,7 @@ func TestReportEventsInserted(t *testing.T) {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(promLpEventsInserted)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "42",
 		NetworkName:     "devnet",
@@ -167,7 +167,7 @@ func TestRecordQueryDurationAndResultSize(t *testing.T) {
 	registry.MustRegister(testQueryDuration)
 	registry.MustRegister(testQueryDataSets)
 
-	chainInfo := types.ChainInfo{
+	chainInfo := balance.ChainInfo{
 		ChainFamilyName: "aptos",
 		ChainID:         "99",
 		NetworkName:     "localnet",
