@@ -11,6 +11,7 @@ import (
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 
+	"github.com/smartcontractkit/chainlink-common/pkg/chainreader"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query"
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
 
@@ -247,7 +248,8 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			}
 
 			// Skip only a Move abort the VM placed in the offramp at one of the
-			// codes asserted before the receiver runs. See preDispatchAbort.
+			// codes asserted before the token pool and receiver run. See
+			// preDispatchAbort.
 			if preDispatchAbort(userTxn.VmStatus, offRampAddress, moduleName) {
 				l.lggr.Debugw("Skipping non-receiver originated transaction", "transmitter", transmitter.String(),
 					"sequenceNumber", userTxn.SequenceNumber, "vmStatus", userTxn.VmStatus)
@@ -324,7 +326,7 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 			}
 
 			if eventConfig.EventFieldRenames != nil {
-				if err := crutils.RenameMapFields(executionStateChanged, eventConfig.EventFieldRenames); err != nil {
+				if err := chainreader.RenameMapFields(executionStateChanged, eventConfig.EventFieldRenames); err != nil {
 					l.lggr.Errorw("Failed to rename synthetic event fields", "error", err)
 					continue
 				}
@@ -496,8 +498,8 @@ func (l *AptosLogPoller) getSourceChainConfig(ctx context.Context, sourceChainSe
 const moveAbortPrefix = "Move abort in "
 
 // preDispatchAbort reports whether vmStatus is a Move abort the VM placed in the
-// bound offramp at one of the seven codes asserted before the receiver runs. A
-// receiver re-entering the module can raise any other abort there.
+// bound offramp at one of the four codes asserted before the token pool and the
+// receiver run. A pool or a receiver can raise any other abort there.
 func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module string) bool {
 	rest, ok := strings.CutPrefix(vmStatus, moveAbortPrefix)
 	if !ok {
@@ -528,17 +530,13 @@ func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module stri
 	// raised under. invalid_argument is 0x1 and permission_denied is 0x5.
 	const (
 		invalidArgument  uint64 = 0x1 << 16
-		invalidState     uint64 = 0x3 << 16
 		permissionDenied uint64 = 0x5 << 16
 	)
 	switch code {
 	case invalidArgument + module_offramp.E_UNKNOWN_SOURCE_CHAIN_SELECTOR,
 		invalidArgument + module_offramp.E_TOKEN_DATA_MISMATCH,
 		invalidArgument + module_offramp.E_ROOT_NOT_COMMITTED,
-		permissionDenied + module_offramp.E_SOURCE_CHAIN_NOT_ENABLED,
-		invalidState + module_offramp.E_UNSUPPORTED_TOKEN,
-		invalidState + module_offramp.E_FUNGIBLE_ASSET_TYPE_MISMATCH,
-		invalidState + module_offramp.E_FUNGIBLE_ASSET_AMOUNT_MISMATCH:
+		permissionDenied + module_offramp.E_SOURCE_CHAIN_NOT_ENABLED:
 		return true
 	}
 	return false

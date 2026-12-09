@@ -2,6 +2,7 @@
 fmt: ## Format Move contracts.
 	movefmt --dir-path=contracts/ccip
 	movefmt --dir-path=contracts/data-feeds
+	movefmt --dir-path=contracts/forwarder_mcms_adapter
 	movefmt --dir-path=contracts/large_packages
 	movefmt --dir-path=contracts/managed_token
 	movefmt --dir-path=contracts/managed_token_faucet
@@ -27,4 +28,4 @@ move-clean: ## Cleans all Move build artifacts
 
 .PHONY: gomodtidy
 gomodtidy: ## Run go mod tidy on all modules.
-	go run github.com/jmank88/gomods@v0.1.7 tidy
+	go run github.com/jmank88/gomods@v0.1.8 tidy
