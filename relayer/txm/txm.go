@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"slices"
 	"sort"
@@ -443,6 +444,9 @@ func (a *AptosTxm) createRawTx(client aptos.AptosRpcClient, tx *AptosTx, nonce u
 	ctxLogger := GetContexedTxLogger(a.baseLogger, tx.ID, tx.Metadata)
 
 	if tx.Metadata != nil && tx.Metadata.GasLimit != nil {
+		if !tx.Metadata.GasLimit.IsUint64() {
+			return nil, fmt.Errorf("gas limit %s exceeds uint64", tx.Metadata.GasLimit)
+		}
 		rawTx.MaxGasAmount = tx.Metadata.GasLimit.Uint64()
 		ctxLogger.Debugw("using gas limit from metadata", "maxGasAmount", rawTx.MaxGasAmount)
 	}
@@ -493,8 +497,12 @@ func (a *AptosTxm) createRawTx(client aptos.AptosRpcClient, tx *AptosTx, nonce u
 	// produce a non-zero value. This ensures the default never applies to CCIP
 	// messages, which always carry an explicit gas limit (possibly 0).
 	if *a.config.GasLimitOverhead > 0 {
+		overhead := *a.config.GasLimitOverhead
+		if rawTx.MaxGasAmount > math.MaxUint64-overhead {
+			return nil, fmt.Errorf("gas limit %d plus overhead %d overflows uint64", rawTx.MaxGasAmount, overhead)
+		}
 		originalGasLimit := rawTx.MaxGasAmount
-		rawTx.MaxGasAmount += *a.config.GasLimitOverhead
+		rawTx.MaxGasAmount += overhead
 		ctxLogger.Debugw("added gas limit overhead",
 			"original", originalGasLimit,
 			"overhead", *a.config.GasLimitOverhead,
