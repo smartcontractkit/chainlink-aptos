@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -357,8 +358,17 @@ func (a *aptosChainReader) BatchGetLatestValues(ctx context.Context, request typ
 				defer wg.Done() // Ensure WaitGroup is decremented even if GetLatestValue panics.
 
 				readResult := types.BatchReadResult{ReadName: read.ReadName}
-				err := a.GetLatestValue(ctx, contract.ReadIdentifier(read.ReadName), primitives.Finalized, read.Params, read.ReturnVal)
-				readResult.SetResult(read.ReturnVal, err)
+				func() {
+					// A panic without a recover here would crash the whole process.
+					defer func() {
+						if r := recover(); r != nil {
+							a.lggr.Errorw("Recovered panic in batch read", "read", read.ReadName, "panic", r, "stack", string(debug.Stack()))
+							readResult.SetResult(read.ReturnVal, fmt.Errorf("panic in batch read %s: %v", read.ReadName, r))
+						}
+					}()
+					err := a.GetLatestValue(ctx, contract.ReadIdentifier(read.ReadName), primitives.Finalized, read.Params, read.ReturnVal)
+					readResult.SetResult(read.ReturnVal, err)
+				}()
 
 				select {
 				case resultChan <- struct {
