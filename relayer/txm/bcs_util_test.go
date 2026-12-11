@@ -43,6 +43,46 @@ func TestCreateBcsValue(t *testing.T) {
 	})
 }
 
+func TestCreateBcsValueRejectsOutOfRangeUint(t *testing.T) {
+	t.Parallel()
+	pow := func(exp uint) *big.Int { return new(big.Int).Lsh(big.NewInt(1), exp) }
+	maxU128 := new(big.Int).Sub(pow(128), big.NewInt(1))
+	maxU256 := new(big.Int).Sub(pow(256), big.NewInt(1))
+
+	tests := []struct {
+		name    string
+		tag     string
+		value   any
+		wantErr bool
+	}{
+		{"u128 big.Int max", "u128", maxU128, false},
+		{"u128 big.Int 2^128", "u128", pow(128), true},
+		{"u128 big.Int negative", "u128", big.NewInt(-1), true},
+		{"u128 string max", "u128", maxU128.String(), false},
+		{"u128 string 2^128", "u128", pow(128).String(), true},
+		{"u128 string negative", "u128", "-1", true},
+		{"u256 big.Int max", "u256", maxU256, false},
+		{"u256 big.Int 2^256", "u256", pow(256), true},
+		{"u256 big.Int negative", "u256", big.NewInt(-1), true},
+		{"u256 string max", "u256", maxU256.String(), false},
+		{"u256 string 2^256", "u256", pow(256).String(), true},
+		{"u256 string negative", "u256", "-1", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tag, err := CreateTypeTag(tt.tag)
+			require.NoError(t, err)
+			_, err = CreateBcsValue(tag, tt.value)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestGetBcsValues(t *testing.T) {
 	t.Parallel()
 	t.Run("uint32,uint64", func(t *testing.T) {
