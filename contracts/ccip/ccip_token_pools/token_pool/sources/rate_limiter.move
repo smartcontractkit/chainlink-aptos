@@ -76,9 +76,12 @@ module ccip_token_pool::rate_limiter {
     }
 
     inline fun calculate_refill(bucket: &TokenBucket, time_diff: u64): u64 {
-        min(
-            bucket.capacity, bucket.tokens + time_diff * bucket.rate
-        )
+        // u128 keeps any u64 inputs from aborting; the result is clamped to capacity.
+        let refill = (bucket.tokens as u128)
+            + (time_diff as u128) * (bucket.rate as u128);
+
+        if (refill < (bucket.capacity as u128)) (refill as u64)
+        else bucket.capacity
     }
 
     inline fun min(a: u64, b: u64): u64 {
