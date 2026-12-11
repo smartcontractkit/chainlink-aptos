@@ -395,14 +395,15 @@ func (c *chain) Replay(ctx context.Context, fromBlock string, args map[string]an
 
 // TODO BCF-2602 statuses are static for non-evm chain and should be dynamic
 func (c *chain) listNodeStatuses(start, end int) ([]types.NodeStatus, int, error) {
-	stats := make([]types.NodeStatus, 0, end-start)
 	total := len(c.cfg.Nodes)
-	if start >= total {
-		return stats, total, chains.ErrOutOfRange
+	if start < 0 || start >= total {
+		return nil, total, chains.ErrOutOfRange
 	}
-	if end <= 0 || end > total {
+	// end <= start covers end <= 0, which callers use to ask for all nodes.
+	if end <= start || end > total {
 		end = total
 	}
+	stats := make([]types.NodeStatus, 0, end-start)
 	nodes := c.cfg.Nodes[start:end]
 	for _, node := range nodes {
 		stat, err := nodeStatus(node, c.ChainID())
