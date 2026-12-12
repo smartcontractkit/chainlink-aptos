@@ -6,7 +6,7 @@ The Registry receives and stores offchain reports from the Platform Forwader con
 
 The Registry contract also contains a `get_feeds` view function to allow retrieval of all feed configs and latest reports, without the use of the Router contract.
 
-The `legacy` folder contains the previous version of the `data-feeds` contract folder. This is used in e2e migration upgrade test, where we upgrade to support multiple Forwarders and the new single value benchmark report type.
+The `legacy` folder contains the pre-MCMS version of the `data-feeds` contract folder. The Go migration test deploys this package before testing the upgrade.
 
 ## Why the `platform_secondary` folder exists
 
@@ -21,23 +21,16 @@ This workaround allows the project to compile and function correctly while await
 
 📄 Discussion: [Aptos Developer Discussions #694 (comment)](https://github.com/aptos-labs/aptos-developer-discussions/discussions/694#discussioncomment-13250748)
 
-## How to run the Data Feeds e2e Scripts
+## Integration tests
 
-During an upgrade to the Data Feeds Registry contract, a test script was made to simulate the migration in full on a local testnet.
-
-```bash
-cd contracts/data-feeds/scripts
-./test_registry_migration_e2e.sh
-```
-
-This script can be adapted to prove/validate other future migrations, as well as a starting point for testing new development features.
-
-There is also a vanilla, initial (non-upgrade) deploy script as well.
+The Data Feeds MCMS migration test starts with the legacy contract and runs against an isolated Aptos local node:
 
 ```bash
-cd contracts/data-feeds/scripts
-./test_registry_deploy_e2e.sh
+cd integration-tests
+DATA_FEEDS_MCMS_E2E=1 CGO_ENABLED=0 go test ./data_feeds -run '^TestMCMS(Migration|FreshDeployment)$' -count=1 -v -timeout 30m
 ```
+
+See `integration-tests/data_feeds/README.md` for prerequisites and coverage.
 
 ## Aptos CLI
 
