@@ -207,6 +207,89 @@ func Test_ForwarderGovernance(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, adapterOwner, owner, "zone-a stays with MCMS")
 	})
+
+	t.Run("register zone-a code object with MCMS, then transfer it", func(t *testing.T) {
+		registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
+		codeObjectOwner, err := registry.GetPreexistingCodeObjectOwnerAddress(nil, primaryAddr)
+		require.NoError(t, err)
+		require.NotEqual(t, adapterOwner, codeObjectOwner, "code object owner is not the adapter's owner account")
+
+		cfg := cre.RegisterForwarderCodeObjectsConfig{ChainSelector: selector, Zones: []cre.Zone{cre.ZoneA}, TimelockConfig: *timelock}
+		var out cldf.ChangesetOutput
+		env, out = apply(t, env, cre.RegisterForwarderCodeObjects{}, cfg)
+		execute(t, env, out)
+
+		registered, err := registry.GetRegisteredOwnerAddress(nil, primaryAddr)
+		require.NoError(t, err)
+		require.Equal(t, codeObjectOwner, registered)
+		require.ErrorContains(t, cre.RegisterForwarderCodeObjects{}.VerifyPreconditions(env, cfg), "already registered")
+
+		// Registered but not yet transferred: MCMS cannot upgrade yet.
+		owned, err := registry.IsOwnedCodeObject(nil, primaryAddr)
+		require.NoError(t, err)
+		require.False(t, owned)
+
+		object := bind.NewBoundContract(aptos.AccountOne, "", "object", chain.Client)
+		module, fn, typeTags, args, err := object.Encode("transfer_call", nil, []string{"address", "address"}, []any{primaryAddr, codeObjectOwner})
+		require.NoError(t, err)
+		tx, err := object.Transact(&bind.TransactOpts{Signer: chain.DeployerSigner}, module, fn, typeTags, args)
+		require.NoError(t, err)
+		require.NoError(t, chain.Confirm(tx.Hash))
+
+		owned, err = registry.IsOwnedCodeObject(nil, primaryAddr)
+		require.NoError(t, err)
+		require.True(t, owned, "MCMS can now upgrade zone-a")
+	})
+
+	t.Run("upgrade zone-a in place through MCMS", func(t *testing.T) {
+		err := cre.UpgradeForwarder{}.VerifyPreconditions(env, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneB, MCMS: timelock})
+		require.ErrorContains(t, err, "not registered with MCMS", "zone-b's code object was never registered")
+		err = cre.UpgradeForwarder{}.VerifyPreconditions(env, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneA})
+		require.ErrorContains(t, err, "not the deployer", "zone-a's code object now belongs to MCMS")
+
+		require.Equal(t, "0", upgradeNumber(t, chain, primaryAddr))
+		var out cldf.ChangesetOutput
+		env, out = apply(t, env, cre.UpgradeForwarder{}, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneA, MCMS: timelock})
+		execute(t, env, out)
+		require.Equal(t, "1", upgradeNumber(t, chain, primaryAddr))
+
+		owner, err := primary.Forwarder().GetOwner(nil)
+		require.NoError(t, err)
+		require.Equal(t, adapterOwner, owner, "the upgrade keeps forwarder state")
+
+		var setOut cldf.ChangesetOutput
+		env, setOut = apply(t, env, cre.SetForwarderConfig{}, cre.SetForwarderConfigConfig{
+			ChainSelector: selector, Zone: cre.ZoneA, MCMS: timelock,
+			DON: cre.DON{ID: 3, ConfigVersion: 1, F: 1, NodeIDs: donA},
+		})
+		execute(t, env, setOut)
+		require.Equal(t, keysA, configOracles(t, chain, primaryAddr, contracts.Platform, 3, 1), "MCMS still configures the upgraded forwarder")
+	})
+
+	t.Run("upgrade zone-b in place with the deployer key", func(t *testing.T) {
+		require.Equal(t, "0", upgradeNumber(t, chain, secondaryAddr))
+		env, _ = apply(t, env, cre.UpgradeForwarder{}, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneB})
+		require.Equal(t, "1", upgradeNumber(t, chain, secondaryAddr))
+		require.Equal(t, keysB, configOracles(t, chain, secondaryAddr, contracts.PlatformSecondary, 2, 1), "the upgrade keeps zone-b's config")
+	})
+}
+
+// upgradeNumber reads the upgrade_number of the single package published at addr.
+func upgradeNumber(t *testing.T, chain cldf_aptos.Chain, addr aptos.AccountAddress) string {
+	t.Helper()
+	res, err := chain.Client.AccountResource(addr, "0x1::code::PackageRegistry")
+	require.NoError(t, err)
+	data, ok := res["data"].(map[string]any)
+	require.True(t, ok)
+	pkgs, ok := data["packages"].([]any)
+	require.True(t, ok)
+	require.Len(t, pkgs, 1)
+	pkg, ok := pkgs[0].(map[string]any)
+	require.True(t, ok)
+	n, ok := pkg["upgrade_number"].(string)
+	require.True(t, ok)
+
+	return n
 }
 
 // apply runs a changeset (preconditions + apply) and merges its datastore output into env. Its
