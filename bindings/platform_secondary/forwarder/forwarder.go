@@ -54,9 +54,11 @@ type ForwarderEncoder interface {
 	ToU16be(data []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ToU32be(data []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ValidateAndProcessReport(receiver aptos.AccountAddress, rawReport []byte, signatures []Signature) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	MCMSEntrypoint(Metadata aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	RegisterMCMSEntrypoint() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"platform_secondary","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform_secondary","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform_secondary","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform_secondary","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform_secondary","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform_secondary","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
+const FunctionInfo = `[{"package":"platform_secondary","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform_secondary","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform_secondary","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform_secondary","module":"forwarder","name":"mcms_entrypoint","parameters":[{"name":"_metadata","type":"address"}]},{"package":"platform_secondary","module":"forwarder","name":"register_mcms_entrypoint","parameters":null},{"package":"platform_secondary","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform_secondary","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform_secondary","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
 
 func NewForwarder(address aptos.AccountAddress, client aptos.AptosRpcClient) ForwarderInterface {
 	contract := bind.NewBoundContract(address, "platform_secondary", "forwarder", client)
@@ -84,6 +86,7 @@ const (
 	E_NOT_PROPOSED_OWNER               uint64 = 14
 	E_CONFIG_ID_NOT_FOUND              uint64 = 15
 	E_INVALID_REPORT_VERSION           uint64 = 16
+	E_UNKNOWN_FUNCTION                 uint64 = 17
 	MAX_ORACLES                        uint64 = 31
 )
 
@@ -127,6 +130,9 @@ type OwnershipTransferred struct {
 }
 
 type Signature struct {
+}
+
+type McmsCallback struct {
 }
 
 type OracleSet struct {
@@ -433,4 +439,16 @@ func (c forwarderEncoder) ValidateAndProcessReport(receiver aptos.AccountAddress
 		rawReport,
 		signatures,
 	})
+}
+
+func (c forwarderEncoder) MCMSEntrypoint(Metadata aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("mcms_entrypoint", nil, []string{
+		"address",
+	}, []any{
+		Metadata,
+	})
+}
+
+func (c forwarderEncoder) RegisterMCMSEntrypoint() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("register_mcms_entrypoint", nil, []string{}, []any{})
 }

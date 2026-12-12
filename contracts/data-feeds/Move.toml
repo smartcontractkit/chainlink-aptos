@@ -9,6 +9,11 @@ owner = "_"
 platform = "_"
 platform_secondary = "_"
 owner_secondary = "_"
+# Unused by this package; assigned only because the platform dependency graph
+# requires every named address to be resolved.
+mcms = "0x0"
+mcms_owner = "0x0"
+mcms_register_entrypoints = "0x0"
 
 [dev-addresses]
 data_feeds = "0x100"
