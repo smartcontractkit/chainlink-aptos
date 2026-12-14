@@ -1,0 +1,30 @@
+/// Registers the forwarder MCMS entrypoint when this module is added to an
+/// existing platform package during an upgrade.
+///
+/// Aptos calls `init_module` for a newly added module. That call is the only
+/// point where the original `@platform` signer is available outside the initial
+/// deployment. The signer is necessary for `mcms_registry::register_entrypoint`.
+module platform::mcms_migration {
+    use std::error;
+    use std::signer;
+
+    use platform::forwarder;
+
+    const ENOT_OWNER: u64 = 1;
+
+    fun init_module(publisher: &signer) {
+        assert!(
+            signer::address_of(publisher) == @platform,
+            error::permission_denied(ENOT_OWNER)
+        );
+
+        if (@mcms_register_entrypoints == @0x1) {
+            forwarder::register_mcms_entrypoint(publisher);
+        };
+    }
+
+    #[test_only]
+    public fun test_init_module(publisher: &signer) {
+        init_module(publisher);
+    }
+}
