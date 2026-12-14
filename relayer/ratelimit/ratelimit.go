@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"context"
+	"net/url"
 	"time"
 
 	"github.com/aptos-labs/aptos-go-sdk"
@@ -28,11 +29,21 @@ func NewRateLimitedClient(client *aptos.NodeClient, chainInfo balance.ChainInfo,
 	return &rateLimitedClient{
 		client:    client,
 		chainInfo: chainInfo,
-		baseURL:   baseURL,
+		baseURL:   metricLabelURL(baseURL),
 
 		sem:     semaphore.NewWeighted(maxConcurrent),
 		timeout: timeout,
 	}
+}
+
+// metricLabelURL reduces an RPC URL to scheme://host so credentials (userinfo,
+// path or query API keys) never reach Prometheus labels.
+func metricLabelURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "invalid-url"
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func (c *rateLimitedClient) withRateLimit(f func() error, rpcCallName string) error {
