@@ -32,6 +32,7 @@ const (
 	RegulatedTokenMCMSRegistrar = Package("regulated_token_mcms_registrar")
 
 	DataFeeds            = Package("data_feeds")
+	DataFeedsPreMCMS     = Package("data_feeds_pre_mcms")
 	Platform             = Package("platform")
 	PlatformSecondary    = Package("platform_secondary")
 	ForwarderMcmsAdapter = Package("forwarder_mcms_adapter")
@@ -62,6 +63,7 @@ var Contracts map[Package]string = map[Package]string{
 	CCIPOfframp:            filepath.Join("ccip", "ccip_offramp"),
 	CCIPOnramp:             filepath.Join("ccip", "ccip_onramp"),
 	DataFeeds:              "data-feeds",
+	DataFeedsPreMCMS:       filepath.Join("data-feeds", "legacy", "data-feeds-pre-mcms-c0b9fb2"),
 	Platform:               "platform",
 	PlatformSecondary:      "platform_secondary",
 	ForwarderMcmsAdapter:   "forwarder_mcms_adapter",

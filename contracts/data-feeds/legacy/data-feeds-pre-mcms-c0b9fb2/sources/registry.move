@@ -23,6 +23,12 @@ module data_feeds::registry {
         allowed_workflow_names: vector<vector<u8>>
     }
 
+    struct RegistryMigrationStatus has key, store, drop {
+        callback_registered: bool
+    }
+
+    // The report field is now unused, and will be an empty
+    // vector<u8> in all future writes
     struct Feed has key, store, drop, copy {
         description: String,
         config_id: vector<u8>,
@@ -31,7 +37,7 @@ module data_feeds::registry {
         observation_timestamp: u256
     }
 
-    struct Benchmark has store, drop {
+    struct Benchmark has store, drop, copy {
         benchmark: u256,
         observation_timestamp: u256
     }
@@ -75,6 +81,13 @@ module data_feeds::registry {
     }
 
     #[event]
+    struct FeedUnset has drop, store {
+        feed_id: vector<u8>
+    }
+
+    // The report field is now unused, and will be an empty
+    // vector<u8> in all future writes
+    #[event]
     struct FeedUpdated has drop, store {
         feed_id: vector<u8>,
         timestamp: u256,
@@ -87,6 +100,11 @@ module data_feeds::registry {
         feed_id: vector<u8>,
         latest_timestamp: u256,
         report_timestamp: u256
+    }
+
+    #[event]
+    struct WriteSkippedFeedNotSet has drop, store {
+        feed_id: vector<u8>
     }
 
     #[event]
@@ -114,8 +132,10 @@ module data_feeds::registry {
     const ECANNOT_TRANSFER_TO_SELF: u64 = 10;
     const ENOT_PROPOSED_OWNER: u64 = 11;
     const EEMPTY_WORKFLOW_OWNERS: u64 = 12;
+    const EINVALID_RAW_REPORT: u64 = 13;
+    const EALREADY_MIGRATED: u64 = 14;
 
-    // Schema types
+    // Schema types (For Backwards Compatibility) only
     const SCHEMA_V3: u16 = 3;
     const SCHEMA_V4: u16 = 4;
 
@@ -141,7 +161,7 @@ module data_feeds::registry {
     }
 
     fun init_module(publisher: &signer) {
-        assert!(signer::address_of(publisher) == @data_feeds, 1);
+        assert!(signer::address_of(publisher) == @data_feeds, ENOT_OWNER);
 
         let constructor_ref = object::create_named_object(publisher, APP_OBJECT_SEED);
 
@@ -149,12 +169,25 @@ module data_feeds::registry {
         let transfer_ref = object::generate_transfer_ref(&constructor_ref);
         let object_signer = object::generate_signer(&constructor_ref);
 
-        // register to receive platform::forwarder reports
+        // callback for on_report function
         let cb =
             aptos_framework::function_info::new_function_info(
                 publisher, string::utf8(b"registry"), string::utf8(b"on_report")
             );
+        // register to receive platform::forwarder reports
         platform::storage::register(publisher, cb, new_proof());
+
+        // callback for on_report_secondary function
+        let cb_secondary =
+            aptos_framework::function_info::new_function_info(
+                publisher,
+                string::utf8(b"registry"),
+                string::utf8(b"on_report_secondary")
+            );
+        // register to receive platform_secondary::forwarder reports
+        platform_secondary::storage::register(
+            publisher, cb_secondary, new_proof_secondary()
+        );
 
         move_to(
             &object_signer,
@@ -168,10 +201,39 @@ module data_feeds::registry {
                 allowed_workflow_owners: vector[]
             }
         );
+
+        move_to(&object_signer, RegistryMigrationStatus { callback_registered: true });
     }
 
     inline fun get_state_addr(): address {
         object::create_object_address(&@data_feeds, APP_OBJECT_SEED)
+    }
+
+    // This function can be called into to register callbacks in future Forwarders
+    public entry fun register_callbacks(publisher: &signer) acquires Registry {
+        assert!(signer::address_of(publisher) == @data_feeds, ENOT_OWNER);
+
+        assert!(
+            !exists<RegistryMigrationStatus>(get_state_addr()),
+            EALREADY_MIGRATED
+        );
+
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+        let object_signer = object::generate_signer_for_extending(&registry.extend_ref);
+
+        // callback for on_report_secondary function
+        let cb_secondary =
+            aptos_framework::function_info::new_function_info(
+                publisher,
+                string::utf8(b"registry"),
+                string::utf8(b"on_report_secondary")
+            );
+        // register to receive platform_secondary::forwarder reports
+        platform_secondary::storage::register(
+            publisher, cb_secondary, new_proof_secondary()
+        );
+
+        move_to(&object_signer, RegistryMigrationStatus { callback_registered: true });
     }
 
     public entry fun set_feeds(
@@ -252,6 +314,8 @@ module data_feeds::registry {
                     error::invalid_argument(EFEED_NOT_CONFIGURED)
                 );
                 simple_map::remove(&mut registry.feeds, &feed_id);
+
+                event::emit(FeedUnset { feed_id: feed_id });
             }
         );
     }
@@ -286,12 +350,6 @@ module data_feeds::registry {
         );
     }
 
-    inline fun to_u16be(data: vector<u8>): u16 {
-        // reverse big endian to little endian
-        vector::reverse(&mut data);
-        aptos_std::from_bcs::to_u16(data)
-    }
-
     inline fun to_u32be(data: vector<u8>): u32 {
         // reverse big endian to little endian
         vector::reverse(&mut data);
@@ -309,15 +367,25 @@ module data_feeds::registry {
     /// Only has the `drop` ability to prevent copying and persisting in global storage.
     struct OnReceive has drop {}
 
+    struct OnReceiveSecondary has drop {}
+
     /// Creates a new OnReceive object.
     inline fun new_proof(): OnReceive {
         OnReceive {}
     }
 
-    // Platform receiver function interface
-    public fun on_report<T: key>(_metadata: Object<T>): option::Option<u128> acquires Registry {
+    /// Creates a new OnReceive object.
+    inline fun new_proof_secondary(): OnReceiveSecondary {
+        OnReceiveSecondary {}
+    }
+
+    // Callback function to be called via a @platform::forwarder contract
+    // This callback will be accessed via a 'primary' @platform instance
+    public fun on_report<T: key>(_meta: object::Object<T>): option::Option<u128> acquires Registry {
         let registry = borrow_global_mut<Registry>(get_state_addr());
 
+        // Fetch report data from the @platform::storage contract
+        // Saved previously by the platform::forwarder contract
         let (metadata, data) = platform::storage::retrieve(new_proof());
 
         let parsed_metadata = platform::storage::parse_report_metadata(metadata);
@@ -337,7 +405,53 @@ module data_feeds::registry {
             EUNAUTHORIZED_WORKFLOW_NAME
         );
 
-        let (feed_ids, reports) = parse_raw_report(data);
+        let (feed_ids, reports) = parse_raw_report(&data);
+        vector::zip_ref(
+            &feed_ids,
+            &reports,
+            |feed_id, report| {
+                perform_update(registry, *feed_id, *report);
+            }
+        );
+
+        option::none()
+    }
+
+    // Callback function to be called via a @platform::forwarder contract
+    // This callback will be accessed via a different 'secondary' @platform instance
+    public fun on_report_secondary<T: key>(
+        _meta: object::Object<T>
+    ): option::Option<u128> acquires Registry {
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+
+        // Fetch report data from the @platform::storage contract
+        // Saved previously by the platform::forwarder contract
+        let (metadata, data) =
+            platform_secondary::storage::retrieve(new_proof_secondary());
+
+        let parsed_metadata =
+            platform_secondary::storage::parse_report_metadata(metadata);
+
+        let workflow_owner =
+            platform_secondary::storage::get_report_metadata_workflow_owner(
+                &parsed_metadata
+            );
+        assert!(
+            vector::contains(&registry.allowed_workflow_owners, &workflow_owner),
+            EUNAUTHORIZED_WORKFLOW_OWNER
+        );
+
+        let workflow_name =
+            platform_secondary::storage::get_report_metadata_workflow_name(
+                &parsed_metadata
+            );
+        assert!(
+            vector::is_empty(&registry.allowed_workflow_names)
+                || vector::contains(&registry.allowed_workflow_names, &workflow_name),
+            EUNAUTHORIZED_WORKFLOW_NAME
+        );
+
+        let (feed_ids, reports) = parse_raw_report(&data);
         vector::zip_ref(
             &feed_ids,
             &reports,
@@ -360,9 +474,16 @@ module data_feeds::registry {
             !vector::is_empty(&allowed_workflow_owners),
             error::invalid_argument(EEMPTY_WORKFLOW_OWNERS)
         );
+        assert_no_duplicates(&allowed_workflow_owners);
+        assert_no_duplicates(&allowed_workflow_names);
 
         registry.allowed_workflow_owners = allowed_workflow_owners;
         registry.allowed_workflow_names = allowed_workflow_names;
+    }
+
+    #[view]
+    public fun get_migration_status(): bool {
+        exists<RegistryMigrationStatus>(get_state_addr())
     }
 
     #[view]
@@ -375,6 +496,8 @@ module data_feeds::registry {
         }
     }
 
+    // N.B. This FeedConfig type has a report field. These report fields are now being
+    // set to an empty vector<u8> on the on_report path(s).
     #[view]
     public fun get_feeds(): vector<FeedConfig> acquires Registry {
         let registry = borrow_global<Registry>(get_state_addr());
@@ -393,40 +516,53 @@ module data_feeds::registry {
     }
 
     // Parse ETH ABI encoded raw data into multiple reports
-    fun parse_raw_report(data: vector<u8>): (vector<vector<u8>>, vector<vector<u8>>) {
-        let offset = 0;
+    fun parse_raw_report(data: &vector<u8>): (vector<vector<u8>>, vector<vector<u8>>) {
+        let data_len: u64 = vector::length(data);
+        let offset: u64 = 0;
+
+        assert!(data_len > 64, error::invalid_argument(EINVALID_RAW_REPORT));
+
         assert!(
-            to_u256be(vector::slice(&data, offset, offset + 32)) == 32,
+            to_u256be(vector::slice(data, offset, offset + 32)) == 32,
             32
         );
         offset = offset + 32;
 
-        let count = to_u256be(vector::slice(&data, offset, offset + 32));
+        let count = (to_u256be(vector::slice(data, offset, offset + 32)) as u64);
         offset = offset + 32;
 
-        for (i in 0..count) {
-            // skip len * offsets table
-            offset = offset + 32;
+        let is_v03: bool = data_len == count * 13 * 32 + 2 * 32;
+        let is_benchmark: bool = data_len == count * 3 * 32 + 64;
+
+        let feed_ids;
+        let reports;
+
+        if (is_v03) {
+            // skip offsets table
+            offset = offset + 32 * count;
+            (feed_ids, reports) = parse_v03_reports(data, offset, count);
+        } else if (is_benchmark) {
+            (feed_ids, reports) = parse_benchmark_reports(data, offset, count);
+        } else {
+            abort error::invalid_argument(EINVALID_RAW_REPORT);
         };
 
-        let feed_ids = vector[];
-        let reports = vector[];
+        (feed_ids, reports)
+    }
 
+    // Parse Benchmark + Timestamp reports
+    fun parse_benchmark_reports(
+        data: &vector<u8>, offset: u64, count: u64
+    ): (vector<vector<u8>>, vector<vector<u8>>) {
+        let feed_ids: vector<vector<u8>> = vector::empty<vector<u8>>();
+        let reports: vector<vector<u8>> = vector::empty<vector<u8>>();
+
+        let len = 2 * 32;
         for (i in 0..count) {
-            let feed_id = vector::slice(&data, offset, offset + 32);
+            let feed_id = vector::slice(data, offset, offset + 32);
             vector::push_back(&mut feed_ids, feed_id);
             offset = offset + 32;
-
-            assert!(
-                to_u256be(vector::slice(&data, offset, offset + 32)) == 64,
-                64
-            );
-            offset = offset + 32;
-
-            let len = (to_u256be(vector::slice(&data, offset, offset + 32)) as u64);
-            offset = offset + 32;
-
-            let report = vector::slice(&data, offset, offset + len);
+            let report = vector::slice(data, offset, offset + len);
             vector::push_back(&mut reports, report);
             offset = offset + len;
         };
@@ -434,30 +570,71 @@ module data_feeds::registry {
         (feed_ids, reports)
     }
 
+    // Parse Mercury V03 reports
+    fun parse_v03_reports(
+        data: &vector<u8>, offset: u64, count: u64
+    ): (vector<vector<u8>>, vector<vector<u8>>) {
+        let feed_ids: vector<vector<u8>> = vector::empty<vector<u8>>();
+        let reports: vector<vector<u8>> = vector::empty<vector<u8>>();
+
+        for (i in 0..count) {
+            let feed_id = vector::slice(data, offset, offset + 32);
+            vector::push_back(&mut feed_ids, feed_id);
+            offset = offset + 32;
+
+            assert!(
+                to_u256be(vector::slice(data, offset, offset + 32)) == 64,
+                64
+            );
+            offset = offset + 32;
+
+            let len = (to_u256be(vector::slice(data, offset, offset + 32)) as u64);
+            offset = offset + 32;
+
+            let report = vector::slice(data, offset, offset + len);
+            vector::push_back(&mut reports, report);
+            offset = offset + len;
+        };
+
+        (feed_ids, reports)
+    }
+
+    // Extract the Benchmark and Timestamp from a report, and update the feeds values
     fun perform_update(
         registry: &mut Registry, feed_id: vector<u8>, report_data: vector<u8>
     ) {
-        assert!(
-            simple_map::contains_key(&registry.feeds, &feed_id),
-            error::invalid_argument(EFEED_NOT_CONFIGURED)
-        );
+        if (!simple_map::contains_key(&registry.feeds, &feed_id)) {
+            event::emit(WriteSkippedFeedNotSet { feed_id });
+
+            return
+        };
+
         let feed = simple_map::borrow_mut(&mut registry.feeds, &feed_id);
 
-        let report_feed_id = vector::slice(&report_data, 0, 32);
-        // schema is based on first two bytes of the feed id
-        let schema = to_u16be(vector::slice(&report_feed_id, 0, 2));
+        let is_v03 = vector::length(&report_data) == 9 * 32; // 288 bytes
 
-        let observation_timestamp: u256;
-        let benchmark_price: u256;
-        if (schema == SCHEMA_V3 || schema == SCHEMA_V4) {
-            // offsets are the same for timestamp and benchmark in v3 and v4.
-            observation_timestamp =
-                (to_u32be(vector::slice(&report_data, 3 * 32 - 4, 3 * 32)) as u256);
-            // NOTE: aptos has no signed integer types, so can't parse as i196, this is a raw representation
-            benchmark_price = to_u256be(vector::slice(&report_data, 6 * 32, 7 * 32));
-        } else {
-            abort error::invalid_argument(EINVALID_REPORT)
-        };
+        let observation_timestamp_ptr: u64 = if (is_v03) { 3 * 32 }
+        else { 32 };
+        let benchmark_price_ptr: u64 = if (is_v03) { 6 * 32 }
+        else { 32 };
+
+        let observation_timestamp: u256 =
+            (
+                to_u32be(
+                    vector::slice(
+                        &report_data,
+                        observation_timestamp_ptr - 4,
+                        observation_timestamp_ptr
+                    )
+                ) as u256
+            );
+
+        // NOTE: aptos has no signed integer types, so can't parse as i192, this is a raw representation
+        let benchmark_price: u256 =
+            to_u256be(
+                vector::slice(&report_data, benchmark_price_ptr, benchmark_price_ptr
+                    + 32)
+            );
 
         if (feed.observation_timestamp >= observation_timestamp) {
             event::emit(
@@ -472,14 +649,18 @@ module data_feeds::registry {
 
         feed.observation_timestamp = observation_timestamp;
         feed.benchmark = benchmark_price;
-        feed.report = report_data;
+
+        if (vector::length(&feed.report) != 0) {
+            // Set to empty as value, as reports are deprecated.
+            feed.report = vector::empty<u8>();
+        };
 
         event::emit(
             FeedUpdated {
                 feed_id,
                 timestamp: observation_timestamp,
                 benchmark: benchmark_price,
-                report: report_data
+                report: vector::empty<u8>()
             }
         );
     }
@@ -643,12 +824,17 @@ module data_feeds::registry {
     }
 
     #[test_only]
-    fun set_up_test(publisher: &signer, platform: &signer) {
+    fun set_up_test(
+        publisher: &signer, platform: &signer, platform_secondary: &signer
+    ) {
         use aptos_framework::account::{Self};
         account::create_account_for_test(signer::address_of(publisher));
 
         platform::forwarder::init_module_for_testing(platform);
         platform::storage::init_module_for_testing(platform);
+
+        platform_secondary::forwarder::init_module_for_testing(platform_secondary);
+        platform_secondary::storage::init_module_for_testing(platform_secondary);
 
         init_module(publisher);
     }
@@ -695,7 +881,183 @@ module data_feeds::registry {
     }
 
     #[test]
+    #[expected_failure(abort_code = 65549, location = Self)]
+    fun test_parse_raw_report_length_failure() {
+        let data =
+            x"00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000005";
+
+        parse_raw_report(&data);
+    }
+
+    #[test]
     fun test_parse_raw_report() {
+        // request_context = 00018463f564e082c55b7237add2a03bd6b3c35789d38be0f6964d9aba82f1a8000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000
+        // metadata = 1019256d85b84c7ba85cd9b7bb94fe15b73d7ec99e3cc0f470ee5dd2a1eaac88c000000000000000000000000bc3a8582cc08d3df797ab13a6c567eadb2517b3f0f931b7145b218016bf9dde43030303045544842544300000000000000000000000000000000000000aa00010
+        // 0000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001c
+        // raw report =
+        // 0000000000000000000000000000000000000000000000000000000000000020 32
+        // 0000000000000000000000000000000000000000000000000000000000000005 len=5
+        // 0001111111111111111100000000000000000000000000000000000000000000 feed_id 1
+        // 0000000000000000000000000000000000000000000000000000000066c2e36c obervation_timestamp 1
+        // 00000000000000000000000000000000000000000000000000000000000494a8 answer 1
+        // 0002111111111111111100000000000000000000000000000000000000000000 feed_id 2
+        // 0000000000000000000000000000000000000000000000000000000066c2e36c obervation_timestamp 2
+        // 00000000000000000000000000000000000000000000000000000000000594a8 answer 2
+        // 0003111111111111111100000000000000000000000000000000000000000000 feed_id 3
+        // 0000000000000000000000000000000000000000000000000000000066c2e36c obervation_timestamp 3
+        // 00000000000000000000000000000000000000000000000000000000000694a8 answer 3
+        // 0004111111111111111100000000000000000000000000000000000000000000 feed_id 4
+        // 0000000000000000000000000000000000000000000000000000000066c2e36c obervation_timestamp 4
+        // 00000000000000000000000000000000000000000000000000000000000794a8 answer 4
+        // 0005111111111111111100000000000000000000000000000000000000000000 feed_id 5
+        // 0000000000000000000000000000000000000000000000000000000066c2e36c obervation_timestamp 5
+        // 00000000000000000000000000000000000000000000000000000000000894a8 answer 5
+
+        let data =
+            x"0000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000000500011111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a800021111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000594a800031111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000694a800041111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000794a800051111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000894a8";
+
+        let (feed_ids, reports) = parse_raw_report(&data);
+        std::debug::print(&feed_ids);
+        std::debug::print(&reports);
+
+        assert!(
+            feed_ids
+                == vector[
+                    x"0001111111111111111100000000000000000000000000000000000000000000",
+                    x"0002111111111111111100000000000000000000000000000000000000000000",
+                    x"0003111111111111111100000000000000000000000000000000000000000000",
+                    x"0004111111111111111100000000000000000000000000000000000000000000",
+                    x"0005111111111111111100000000000000000000000000000000000000000000"
+                ],
+            1
+        );
+
+        let expected_reports = vector[
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a8",
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000594a8",
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000694a8",
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000794a8",
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000894a8"
+        ];
+        assert!(reports == expected_reports, 1);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
+    fun test_perform_update(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
+    ) acquires Registry {
+        set_up_test(publisher, platform, platform_secondary);
+
+        let report_data =
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a8";
+        let feed_id = vector::slice(&report_data, 0, 32);
+        let expected_timestamp = 0x000066c2e36c;
+        let expected_benchmark = 0x0000000494a8;
+
+        let config_id = vector[1];
+
+        set_feeds(
+            owner,
+            vector[feed_id],
+            vector[string::utf8(b"description")],
+            config_id
+        );
+
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+        perform_update(registry, feed_id, report_data);
+
+        let benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+
+        let benchmark = vector::borrow(&benchmarks, 0);
+        assert!(benchmark.benchmark == expected_benchmark, 1);
+        assert!(benchmark.observation_timestamp == expected_timestamp, 1);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
+    #[expected_failure(abort_code = 65540, location = data_feeds::registry)]
+    fun test_perform_update_not_set(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
+    ) acquires Registry {
+        set_up_test(publisher, platform, platform_secondary);
+
+        let report_data =
+            x"0000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a8";
+
+        // Feed ID not stored in this report format
+        let feed_id = x"0003111111111111111100000000000000000000000000000000000000000000";
+        let expected_timestamp = 0x000066c2e36c;
+        let expected_benchmark = 0x0000000494a8;
+
+        let config_id = vector[1];
+
+        let report_data_not_set =
+            x"0003acdb4fce42f65d6032b18aee53efdf526cc734ad296cb57565979d883bdd0000000000000000000000000000000000000000000000000000000066ed173e0000000000000000000000000000000000000000000000000000000066ed174200000000000000007fffffffffffffffffffffffffffffffffffffffffffffff00000000000000007fffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000066ee68c2000000000000000000000000000000000000000000000d808cc35e6ed670bd00000000000000000000000000000000000000000000000d808590c35425347980000000000000000000000000000000000000000000000d8093f5f989878e7c00";
+        let feed_id_not_set =
+            x"0003222222222222222200000000000000000000000000000000000000000000";
+
+        // Only set one of the feed configs
+        set_feeds(
+            owner,
+            vector[feed_id],
+            vector[string::utf8(b"description")],
+            config_id
+        );
+
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+
+        // Test this doesn't block the next update
+        perform_update(registry, feed_id_not_set, report_data_not_set);
+
+        perform_update(registry, feed_id, report_data);
+
+        let benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+
+        let benchmark = vector::borrow(&benchmarks, 0);
+
+        assert!(benchmark.benchmark == expected_benchmark, 1);
+        assert!(benchmark.observation_timestamp == expected_timestamp, 1);
+
+        registry = borrow_global_mut<Registry>(get_state_addr());
+
+        // Test this doesn't undo the previous update
+        perform_update(registry, feed_id_not_set, report_data_not_set);
+
+        benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+
+        benchmark = vector::borrow(&benchmarks, 0);
+
+        assert!(benchmark.benchmark == expected_benchmark, 1);
+        assert!(benchmark.observation_timestamp == expected_timestamp, 1);
+
+        // Fail on attempting to fetch benchmark for feed_id_not_set
+        get_benchmarks(owner, vector[feed_id_not_set]);
+    }
+
+    #[test]
+    fun test_parse_raw_report_v3() {
         // request_context = 00018463f564e082c55b7237add2a03bd6b3c35789d38be0f6964d9aba82f1a8000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000
         // metadata = 1019256d85b84c7ba85cd9b7bb94fe15b73d7ec99e3cc0f470ee5dd2a1eaac88c000000000000000000000000bc3a8582cc08d3df797ab13a6c567eadb2517b3f0f931b7145b218016bf9dde43030303045544842544300000000000000000000000000000000000000aa00010
         // 0000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001c
@@ -732,9 +1094,7 @@ module data_feeds::registry {
         let data =
             x"00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000001c000031111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000012000031111111111111111000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066b3a12c0000000000000000000000000000000000000000000000000000000066b3a12c00000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a80000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a800032222222222222222000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000000000000000000000000000000000000000000000000012000032222222222222222000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000066b3a12c0000000000000000000000000000000000000000000000000000000066b3a12c00000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a80000000000000000000000000000000000000000000000000000000066c2e36c00000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a800000000000000000000000000000000000000000000000000000000000494a8";
 
-        let (feed_ids, reports) = parse_raw_report(data);
-        std::debug::print(&feed_ids);
-        std::debug::print(&reports);
+        let (feed_ids, reports) = parse_raw_report(&data);
 
         assert!(
             feed_ids
@@ -752,11 +1112,21 @@ module data_feeds::registry {
         assert!(reports == expected_reports, 1);
     }
 
-    #[test(owner = @owner, publisher = @data_feeds, platform = @platform)]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
     fun test_perform_update_v3(
-        owner: &signer, publisher: &signer, platform: &signer
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
     ) acquires Registry {
-        set_up_test(publisher, platform);
+        set_up_test(publisher, platform, platform_secondary);
 
         let report_data =
             x"0003fbba4fce42f65d6032b18aee53efdf526cc734ad296cb57565979d883bdd0000000000000000000000000000000000000000000000000000000066ed173e0000000000000000000000000000000000000000000000000000000066ed174200000000000000007fffffffffffffffffffffffffffffffffffffffffffffff00000000000000007fffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000066ee68c2000000000000000000000000000000000000000000000d808cc35e6ed670bd00000000000000000000000000000000000000000000000d808590c35425347980000000000000000000000000000000000000000000000d8093f5f989878e7c00";
@@ -780,20 +1150,97 @@ module data_feeds::registry {
         assert!(vector::length(&benchmarks) == 1, 1);
 
         let benchmark = vector::borrow(&benchmarks, 0);
+
         assert!(benchmark.benchmark == expected_benchmark, 1);
         assert!(benchmark.observation_timestamp == expected_timestamp, 1);
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        new_owner = @0xbeef
-    )]
-    fun test_transfer_ownership_success(
-        owner: &signer, publisher: &signer, platform: &signer, new_owner: &signer
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
+    #[expected_failure(abort_code = 65540, location = data_feeds::registry)]
+    fun test_perform_update_v3_feed_not_set(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
     ) acquires Registry {
-        set_up_test(publisher, platform);
+        set_up_test(publisher, platform, platform_secondary);
+
+        let report_data =
+            x"0003fbba4fce42f65d6032b18aee53efdf526cc734ad296cb57565979d883bdd0000000000000000000000000000000000000000000000000000000066ed173e0000000000000000000000000000000000000000000000000000000066ed174200000000000000007fffffffffffffffffffffffffffffffffffffffffffffff00000000000000007fffffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000066ee68c2000000000000000000000000000000000000000000000d808cc35e6ed670bd00000000000000000000000000000000000000000000000d808590c35425347980000000000000000000000000000000000000000000000d8093f5f989878e7c00";
+        let feed_id = vector::slice(&report_data, 0, 32);
+        let expected_timestamp = 0x000066ed1742;
+        let expected_benchmark = 0x000d808cc35e6ed670bd00;
+
+        let config_id = vector[1];
+
+        let report_data_not_set =
+            x"0003acdb4fce42f65d6032b18aee53efdf526cc734ad296cb57565979d883bdd0000000000000000000000000000000000000000000000000000000076ed173e0000000000000000000000000000000000000000000000000000000076ed174200000000000000004affffffffffffffffffffffffffffffffffffffffffffff00000000000000004affffffffffffffffffffffffffffffffffffffffffffff0000000000000000000000000000000000000000000000000000000076ee68c2000000000000000000000000000000000000000000000e808cc35e6ed670bd00000000000000000000000000000000000000000000000e808590c35425347980000000000000000000000000000000000000000000000e8093f5f989878e7c00";
+        let feed_id_not_set = vector::slice(&report_data_not_set, 0, 32);
+
+        // Only set one of the feed configs
+        set_feeds(
+            owner,
+            vector[feed_id],
+            vector[string::utf8(b"description")],
+            config_id
+        );
+
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+
+        // Test this doesn't block the next update
+        perform_update(registry, feed_id_not_set, report_data_not_set);
+
+        perform_update(registry, feed_id, report_data);
+
+        let benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+
+        let benchmark = vector::borrow(&benchmarks, 0);
+
+        assert!(benchmark.benchmark == expected_benchmark, 1);
+        assert!(benchmark.observation_timestamp == expected_timestamp, 1);
+
+        registry = borrow_global_mut<Registry>(get_state_addr());
+
+        // Test this doesn't undo the previous update
+        perform_update(registry, feed_id_not_set, report_data_not_set);
+
+        benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+
+        benchmark = vector::borrow(&benchmarks, 0);
+
+        assert!(benchmark.benchmark == expected_benchmark, 1);
+        assert!(benchmark.observation_timestamp == expected_timestamp, 1);
+
+        // Fail on attempting to fetch benchmark for feed_id_not_set
+        get_benchmarks(owner, vector[feed_id_not_set]);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            new_owner = @0xbeef
+        )
+    ]
+    fun test_transfer_ownership_success(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        new_owner: &signer
+    ) acquires Registry {
+        set_up_test(publisher, platform, platform_secondary);
 
         assert!(get_owner() == @owner, 1);
 
@@ -803,41 +1250,68 @@ module data_feeds::registry {
         assert!(get_owner() == signer::address_of(new_owner), 2);
     }
 
-    #[test(publisher = @data_feeds, platform = @platform, unknown_user = @0xbeef)]
+    #[
+        test(
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            unknown_user = @0xbeef
+        )
+    ]
     #[expected_failure(abort_code = 327681, location = data_feeds::registry)]
     fun test_transfer_ownership_failure_not_owner(
-        publisher: &signer, platform: &signer, unknown_user: &signer
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        unknown_user: &signer
     ) acquires Registry {
-        set_up_test(publisher, platform);
+        set_up_test(publisher, platform, platform_secondary);
 
         assert!(get_owner() == @owner, 1);
 
         transfer_ownership(unknown_user, signer::address_of(unknown_user));
     }
 
-    #[test(owner = @owner, publisher = @data_feeds, platform = @platform)]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
     #[expected_failure(abort_code = 65546, location = data_feeds::registry)]
     fun test_transfer_ownership_failure_transfer_to_self(
-        owner: &signer, publisher: &signer, platform: &signer
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
     ) acquires Registry {
-        set_up_test(publisher, platform);
+        set_up_test(publisher, platform, platform_secondary);
 
         assert!(get_owner() == @owner, 1);
 
         transfer_ownership(owner, signer::address_of(owner));
     }
 
-    #[test(
-        owner = @owner,
-        publisher = @data_feeds,
-        platform = @platform,
-        new_owner = @0xbeef
-    )]
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary,
+            new_owner = @0xbeef
+        )
+    ]
     #[expected_failure(abort_code = 327691, location = data_feeds::registry)]
     fun test_transfer_ownership_failure_not_proposed_owner(
-        owner: &signer, publisher: &signer, platform: &signer, new_owner: &signer
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer,
+        new_owner: &signer
     ) acquires Registry {
-        set_up_test(publisher, platform);
+        set_up_test(publisher, platform, platform_secondary);
 
         assert!(get_owner() == @owner, 1);
 
@@ -845,9 +1319,12 @@ module data_feeds::registry {
         accept_ownership(new_owner);
     }
 
-    #[test(publisher = @data_feeds, platform = @platform)]
-    fun test_retrieve_benchmark(publisher: &signer, platform: &signer) acquires Registry {
-        set_up_test(publisher, platform);
+    #[test(publisher = @data_feeds, platform = @platform, platform_secondary =
+    @platform_secondary)]
+    fun test_retrieve_benchmark(
+        publisher: &signer, platform: &signer, platform_secondary: &signer
+    ) acquires Registry {
+        set_up_test(publisher, platform, platform_secondary);
 
         let feed_id = vector[1, 2, 3, 4, 5];
         set_feed_for_test(
@@ -877,5 +1354,112 @@ module data_feeds::registry {
         let report = vector::borrow(&reports, 0);
         assert!(get_report_value(report) == report_data, 4);
         assert!(get_report_timestamp(report) == observation_timestamp, 5);
+    }
+
+    #[
+        test(
+            owner = @owner,
+            publisher = @data_feeds,
+            platform = @platform,
+            platform_secondary = @platform_secondary
+        )
+    ]
+    fun test_out_of_order_report_rejected(
+        owner: &signer,
+        publisher: &signer,
+        platform: &signer,
+        platform_secondary: &signer
+    ) acquires Registry {
+        set_up_test(publisher, platform, platform_secondary);
+
+        // Create a benchmark report with timestamp 1000
+        let newer_report_data =
+            x"00000000000000000000000000000000000000000000000000000000000003e80000000000000000000000000000000000000000000000000000000000002710";
+        let feed_id = x"0001111111111111111100000000000000000000000000000000000000000000";
+        let newer_timestamp = 0x3e8; // 1000 in decimal
+        let newer_benchmark = 0x2710; // 10000 in decimal
+
+        let config_id = vector[1];
+
+        // Set up the feed
+        set_feeds(
+            owner,
+            vector[feed_id],
+            vector[string::utf8(b"test feed")],
+            config_id
+        );
+
+        // First update with newer timestamp (1000)
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+        perform_update(registry, feed_id, newer_report_data);
+
+        // Verify the first update worked
+        let benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 1);
+        let benchmark = vector::borrow(&benchmarks, 0);
+        assert!(benchmark.benchmark == newer_benchmark, 2);
+        assert!(benchmark.observation_timestamp == newer_timestamp, 3);
+
+        // Verify that FeedUpdated event was emitted for the first update
+        assert!(
+            event::was_event_emitted(
+                &FeedUpdated {
+                    feed_id,
+                    timestamp: newer_timestamp,
+                    benchmark: newer_benchmark,
+                    report: vector::empty<u8>()
+                }
+            ),
+            4
+        );
+
+        // Create a report with an older timestamp (500)
+        let older_report_data =
+            x"00000000000000000000000000000000000000000000000000000000000001f40000000000000000000000000000000000000000000000000000000000001388";
+        let older_timestamp = 0x1f4; // 500 in decimal
+        let older_benchmark = 0x1388; // 5000 in decimal
+
+        let stale_report_event =
+            &StaleReport {
+                feed_id,
+                latest_timestamp: newer_timestamp,
+                report_timestamp: older_timestamp
+            };
+
+        // Verify that StaleReport event was NOT emitted after the first (successful) update
+        assert!(!event::was_event_emitted(stale_report_event), 5);
+
+        // Make sure no other events were emitted
+        assert!(
+            event::emitted_events<StaleReport>().length() == 0,
+            6
+        );
+
+        // Perform the update with the older report
+        let registry = borrow_global_mut<Registry>(get_state_addr());
+        perform_update(registry, feed_id, older_report_data);
+
+        // Verify that the value did NOT update (should still be the newer values)
+        benchmarks = get_benchmarks(owner, vector[feed_id]);
+        assert!(vector::length(&benchmarks) == 1, 7);
+        benchmark = vector::borrow(&benchmarks, 0);
+        assert!(benchmark.benchmark == newer_benchmark, 8); // Should still be newer value
+        assert!(benchmark.observation_timestamp == newer_timestamp, 9); // Should still be newer timestamp
+
+        // Verify that StaleReport event was emitted for the out-of-order update
+        assert!(event::was_event_emitted(stale_report_event), 10);
+
+        // Verify that FeedUpdated event was NOT emitted for the stale report
+        assert!(
+            !event::was_event_emitted(
+                &FeedUpdated {
+                    feed_id,
+                    timestamp: older_timestamp,
+                    benchmark: older_benchmark,
+                    report: vector::empty<u8>()
+                }
+            ),
+            11
+        );
     }
 }
