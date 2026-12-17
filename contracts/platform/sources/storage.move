@@ -1,5 +1,6 @@
 /// The storage module stores all the state associated with the dispatch service.
 module platform::storage {
+    use std::error;
     use std::option;
     use std::string;
     use std::signer;
@@ -20,6 +21,7 @@ module platform::storage {
 
     const E_UNKNOWN_RECEIVER: u64 = 1;
     const E_INVALID_METADATA_LENGTH: u64 = 2;
+    const E_REGISTRATION_CLOSED: u64 = 3;
 
     struct Entry has key, store, drop {
         metadata: Object<Metadata>,
@@ -38,6 +40,11 @@ module platform::storage {
     struct DispatcherV2 has key {
         dispatcher: SmartTable<TypeInfo, Entry>,
         address_to_typeinfo: SmartTable<address, TypeInfo>
+    }
+
+    /// `register` aborts unless the forwarder owner has set `open` to true.
+    struct RegistrationConfig has key {
+        open: bool
     }
 
     /// Store the data to dispatch here.
@@ -65,7 +72,8 @@ module platform::storage {
     /// copying and persisting in global storage.
     public fun register<T: drop>(
         account: &signer, callback: FunctionInfo, _proof: T
-    ) acquires Dispatcher, DispatcherV2 {
+    ) acquires Dispatcher, DispatcherV2, RegistrationConfig {
+        assert!(is_registration_open(), error::permission_denied(E_REGISTRATION_CLOSED));
         let typename = type_info::type_name<T>();
         let constructor_ref =
             object::create_named_object(&storage_signer(), *string::bytes(&typename));
@@ -96,6 +104,24 @@ module platform::storage {
             signer::address_of(account),
             type_info::type_of<T>()
         );
+    }
+
+    /// Called by the forwarder after it checks the caller is the forwarder owner.
+    public(friend) fun set_registration_open(
+        open: bool
+    ) acquires Dispatcher, RegistrationConfig {
+        let addr = storage_address();
+        if (exists<RegistrationConfig>(addr)) {
+            borrow_global_mut<RegistrationConfig>(addr).open = open;
+        } else {
+            move_to(&storage_signer(), RegistrationConfig { open });
+        };
+    }
+
+    #[view]
+    public fun is_registration_open(): bool acquires RegistrationConfig {
+        let addr = storage_address();
+        exists<RegistrationConfig>(addr) && borrow_global<RegistrationConfig>(addr).open
     }
 
     public entry fun migrate_to_v2(
@@ -381,8 +407,53 @@ module platform::storage {
         option::none()
     }
 
+    #[test_only]
+    fun test_callback_info(publisher: &signer): FunctionInfo {
+        aptos_framework::function_info::new_function_info(
+            publisher,
+            string::utf8(b"storage"),
+            string::utf8(b"test_callback")
+        )
+    }
+
     #[test(publisher = @platform)]
-    fun test_v2_migration(publisher: &signer) acquires Dispatcher, DispatcherV2, Storage {
+    #[expected_failure(abort_code = 0x50003, location = Self)]
+    fun test_register_fails_when_closed_by_default(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, RegistrationConfig {
+        init_module(publisher);
+        register(publisher, test_callback_info(publisher), TestProof {});
+    }
+
+    #[test(publisher = @platform)]
+    #[expected_failure(abort_code = 0x50003, location = Self)]
+    fun test_register_fails_after_closed(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, RegistrationConfig {
+        init_module(publisher);
+        set_registration_open(true);
+        set_registration_open(false);
+        register(publisher, test_callback_info(publisher), TestProof {});
+    }
+
+    #[test(publisher = @platform)]
+    fun test_register_succeeds_when_open(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, RegistrationConfig {
+        init_module(publisher);
+        assert!(!is_registration_open(), 1);
+        set_registration_open(true);
+        assert!(is_registration_open(), 2);
+        register(publisher, test_callback_info(publisher), TestProof {});
+
+        let dispatcher_v2 = borrow_global<DispatcherV2>(storage_address());
+        assert!(smart_table::contains(&dispatcher_v2.address_to_typeinfo, @platform), 3);
+    }
+
+    #[test(publisher = @platform)]
+    fun test_v2_migration(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, Storage, RegistrationConfig {
         init_module_deprecated(publisher);
 
         let test_callback =
@@ -499,6 +570,7 @@ module platform::storage {
         // test the upgraded register function
         {
             let derived_addr = signer::address_of(&derived_publisher3);
+            set_registration_open(true);
             register(&derived_publisher3, test_callback, TestProof4 {});
 
             let dispatcher = borrow_global<Dispatcher>(storage_address());

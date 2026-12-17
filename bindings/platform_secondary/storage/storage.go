@@ -22,6 +22,7 @@ var (
 )
 
 type StorageInterface interface {
+	IsRegistrationOpen(opts *bind.CallOpts) (bool, error)
 	ParseReportMetadata(opts *bind.CallOpts, metadata []byte) (ReportMetadata, error)
 
 	MigrateToV2(opts *bind.TransactOpts, callbackAddresses []aptos.AccountAddress) (*api.PendingTransaction, error)
@@ -31,14 +32,16 @@ type StorageInterface interface {
 }
 
 type StorageEncoder interface {
+	IsRegistrationOpen() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ParseReportMetadata(metadata []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	MigrateToV2(callbackAddresses []aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	Insert(receiver aptos.AccountAddress, callbackMetadata []byte, callbackData []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	StorageExists(objAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	StorageAddress() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"platform_secondary","module":"storage","name":"insert","parameters":[{"name":"receiver","type":"address"},{"name":"callback_metadata","type":"vector\u003cu8\u003e"},{"name":"callback_data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"storage","name":"migrate_to_v2","parameters":[{"name":"callback_addresses","type":"vector\u003caddress\u003e"}]},{"package":"platform_secondary","module":"storage","name":"storage_address","parameters":null},{"package":"platform_secondary","module":"storage","name":"storage_exists","parameters":[{"name":"obj_address","type":"address"}]}]`
+const FunctionInfo = `[{"package":"platform_secondary","module":"storage","name":"insert","parameters":[{"name":"receiver","type":"address"},{"name":"callback_metadata","type":"vector\u003cu8\u003e"},{"name":"callback_data","type":"vector\u003cu8\u003e"}]},{"package":"platform_secondary","module":"storage","name":"migrate_to_v2","parameters":[{"name":"callback_addresses","type":"vector\u003caddress\u003e"}]},{"package":"platform_secondary","module":"storage","name":"set_registration_open","parameters":[{"name":"open","type":"bool"}]},{"package":"platform_secondary","module":"storage","name":"storage_address","parameters":null},{"package":"platform_secondary","module":"storage","name":"storage_exists","parameters":[{"name":"obj_address","type":"address"}]}]`
 
 func NewStorage(address aptos.AccountAddress, client aptos.AptosRpcClient) StorageInterface {
 	contract := bind.NewBoundContract(address, "platform_secondary", "storage", client)
@@ -52,6 +55,7 @@ func NewStorage(address aptos.AccountAddress, client aptos.AptosRpcClient) Stora
 const (
 	E_UNKNOWN_RECEIVER        uint64 = 1
 	E_INVALID_METADATA_LENGTH uint64 = 2
+	E_REGISTRATION_CLOSED     uint64 = 3
 )
 
 // Structs
@@ -64,6 +68,10 @@ type Dispatcher struct {
 }
 
 type DispatcherV2 struct {
+}
+
+type RegistrationConfig struct {
+	Open bool `move:"bool"`
 }
 
 type Storage struct {
@@ -103,6 +111,27 @@ func (c StorageContract) Encoder() StorageEncoder {
 
 // View Functions
 
+func (c StorageContract) IsRegistrationOpen(opts *bind.CallOpts) (bool, error) {
+	module, function, typeTags, args, err := c.storageEncoder.IsRegistrationOpen()
+	if err != nil {
+		return *new(bool), err
+	}
+
+	callData, err := c.Call(opts, module, function, typeTags, args)
+	if err != nil {
+		return *new(bool), err
+	}
+
+	var (
+		r0 bool
+	)
+
+	if err := codec.DecodeAptosJsonArray(callData, &r0); err != nil {
+		return *new(bool), err
+	}
+	return r0, nil
+}
+
 func (c StorageContract) ParseReportMetadata(opts *bind.CallOpts, metadata []byte) (ReportMetadata, error) {
 	module, function, typeTags, args, err := c.storageEncoder.ParseReportMetadata(metadata)
 	if err != nil {
@@ -140,6 +169,10 @@ type storageEncoder struct {
 	*bind.BoundContract
 }
 
+func (c storageEncoder) IsRegistrationOpen() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("is_registration_open", nil, []string{}, []any{})
+}
+
 func (c storageEncoder) ParseReportMetadata(metadata []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("parse_report_metadata", nil, []string{
 		"vector<u8>",
@@ -153,6 +186,14 @@ func (c storageEncoder) MigrateToV2(callbackAddresses []aptos.AccountAddress) (b
 		"vector<address>",
 	}, []any{
 		callbackAddresses,
+	})
+}
+
+func (c storageEncoder) SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("set_registration_open", nil, []string{
+		"bool",
+	}, []any{
+		open,
 	})
 }
 

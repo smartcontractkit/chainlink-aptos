@@ -836,6 +836,13 @@ module data_feeds::registry {
         platform_secondary::forwarder::init_module_for_testing(platform_secondary);
         platform_secondary::storage::init_module_for_testing(platform_secondary);
 
+        platform::forwarder::set_registration_open(
+            &account::create_signer_for_test(@owner), true
+        );
+        platform_secondary::forwarder::set_registration_open(
+            &account::create_signer_for_test(@owner_secondary), true
+        );
+
         init_module(publisher);
     }
 

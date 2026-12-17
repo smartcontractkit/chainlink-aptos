@@ -79,7 +79,6 @@ module platform::forwarder {
         from: address,
         to: address
     }
-
     inline fun assert_is_owner(state: &State, target_address: address) {
         assert!(
             state.owner_address == target_address,
@@ -170,6 +169,14 @@ module platform::forwarder {
                 signers: vector::empty()
             }
         );
+    }
+
+    /// Opens or closes `storage::register` for everyone.
+    public entry fun set_registration_open(authority: &signer, open: bool) acquires State {
+        let state = borrow_global<State>(get_state_addr());
+        assert_is_owner(state, signer::address_of(authority));
+
+        platform::storage::set_registration_open(open);
     }
 
     use aptos_std::aptos_hash::blake2b_256;
@@ -1185,6 +1192,31 @@ module platform::forwarder {
 
         let stored2 = get_config(1, 2);
         assert!(stored2.f == 2, 2);
+    }
+
+    #[test(owner = @owner, publisher = @platform)]
+    fun test_set_registration_open_success(
+        owner: &signer, publisher: &signer
+    ) acquires State {
+        set_up_test(owner, publisher);
+        platform::storage::init_module_for_testing(publisher);
+
+        set_registration_open(owner, true);
+        assert!(platform::storage::is_registration_open(), 1);
+
+        set_registration_open(owner, false);
+        assert!(!platform::storage::is_registration_open(), 2);
+    }
+
+    #[test(owner = @owner, publisher = @platform, unknown_user = @0xbeef)]
+    #[expected_failure(abort_code = 327687, location = platform::forwarder)]
+    fun test_set_registration_open_failure_not_owner(
+        owner: &signer, publisher: &signer, unknown_user: &signer
+    ) acquires State {
+        set_up_test(owner, publisher);
+        platform::storage::init_module_for_testing(publisher);
+
+        set_registration_open(unknown_user, true);
     }
 
     #[test(owner = @owner, publisher = @platform, unknown_user = @0xbeef)]

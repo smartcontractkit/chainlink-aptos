@@ -29,6 +29,7 @@ type ForwarderInterface interface {
 
 	SetConfig(opts *bind.TransactOpts, donId uint32, configVersion uint32, f byte, oracles [][]byte) (*api.PendingTransaction, error)
 	ClearConfig(opts *bind.TransactOpts, donId uint32, configVersion uint32) (*api.PendingTransaction, error)
+	SetRegistrationOpen(opts *bind.TransactOpts, open bool) (*api.PendingTransaction, error)
 	Report(opts *bind.TransactOpts, receiver aptos.AccountAddress, rawReport []byte, signatures [][]byte) (*api.PendingTransaction, error)
 	TransferOwnership(opts *bind.TransactOpts, to aptos.AccountAddress) (*api.PendingTransaction, error)
 	AcceptOwnership(opts *bind.TransactOpts) (*api.PendingTransaction, error)
@@ -44,6 +45,7 @@ type ForwarderEncoder interface {
 	GetConfig(donId uint32, configVersion uint32) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	SetConfig(donId uint32, configVersion uint32, f byte, oracles [][]byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ClearConfig(donId uint32, configVersion uint32) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	Report(receiver aptos.AccountAddress, rawReport []byte, signatures [][]byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	TransferOwnership(to aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	AcceptOwnership() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
@@ -56,7 +58,7 @@ type ForwarderEncoder interface {
 	ValidateAndProcessReport(receiver aptos.AccountAddress, rawReport []byte, signatures []Signature) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"platform","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
+const FunctionInfo = `[{"package":"platform","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"set_registration_open","parameters":[{"name":"open","type":"bool"}]},{"package":"platform","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
 
 func NewForwarder(address aptos.AccountAddress, client aptos.AptosRpcClient) ForwarderInterface {
 	contract := bind.NewBoundContract(address, "platform", "forwarder", client)
@@ -253,6 +255,15 @@ func (c ForwarderContract) ClearConfig(opts *bind.TransactOpts, donId uint32, co
 	return c.BoundContract.Transact(opts, module, function, typeTags, args)
 }
 
+func (c ForwarderContract) SetRegistrationOpen(opts *bind.TransactOpts, open bool) (*api.PendingTransaction, error) {
+	module, function, typeTags, args, err := c.forwarderEncoder.SetRegistrationOpen(open)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.BoundContract.Transact(opts, module, function, typeTags, args)
+}
+
 func (c ForwarderContract) Report(opts *bind.TransactOpts, receiver aptos.AccountAddress, rawReport []byte, signatures [][]byte) (*api.PendingTransaction, error) {
 	module, function, typeTags, args, err := c.forwarderEncoder.Report(receiver, rawReport, signatures)
 	if err != nil {
@@ -344,6 +355,14 @@ func (c forwarderEncoder) ClearConfig(donId uint32, configVersion uint32) (bind.
 	}, []any{
 		donId,
 		configVersion,
+	})
+}
+
+func (c forwarderEncoder) SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("set_registration_open", nil, []string{
+		"bool",
+	}, []any{
+		open,
 	})
 }
 

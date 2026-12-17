@@ -79,7 +79,6 @@ module platform_secondary::forwarder {
         from: address,
         to: address
     }
-
     inline fun assert_is_owner(state: &State, target_address: address) {
         assert!(
             state.owner_address == target_address,
@@ -170,6 +169,14 @@ module platform_secondary::forwarder {
                 signers: vector::empty()
             }
         );
+    }
+
+    /// Opens or closes `storage::register` for everyone.
+    public entry fun set_registration_open(authority: &signer, open: bool) acquires State {
+        let state = borrow_global<State>(get_state_addr());
+        assert_is_owner(state, signer::address_of(authority));
+
+        platform_secondary::storage::set_registration_open(open);
     }
 
     use aptos_std::aptos_hash::blake2b_256;
@@ -1226,6 +1233,35 @@ module platform_secondary::forwarder {
 
         let stored2 = get_config(1, 2);
         assert!(stored2.f == 2, 2);
+    }
+
+    #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
+    fun test_set_registration_open_success(
+        owner_secondary: &signer, publisher: &signer
+    ) acquires State {
+        set_up_test(owner_secondary, publisher);
+        platform_secondary::storage::init_module_for_testing(publisher);
+
+        set_registration_open(owner_secondary, true);
+        assert!(platform_secondary::storage::is_registration_open(), 1);
+
+        set_registration_open(owner_secondary, false);
+        assert!(!platform_secondary::storage::is_registration_open(), 2);
+    }
+
+    #[test(
+        owner_secondary = @owner_secondary,
+        publisher = @platform_secondary,
+        unknown_user = @0xbeef
+    )]
+    #[expected_failure(abort_code = 327687, location = platform_secondary::forwarder)]
+    fun test_set_registration_open_failure_not_owner(
+        owner_secondary: &signer, publisher: &signer, unknown_user: &signer
+    ) acquires State {
+        set_up_test(owner_secondary, publisher);
+        platform_secondary::storage::init_module_for_testing(publisher);
+
+        set_registration_open(unknown_user, true);
     }
 
     #[test(
