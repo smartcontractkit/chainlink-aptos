@@ -265,6 +265,8 @@ github.com/smartcontractkit/chainlink-aptos/codec v0.0.0-20260707222328-5036bbcb
 github.com/smartcontractkit/chainlink-aptos/codec v0.0.0-20260707222328-5036bbcb7832/go.mod h1:KuqRwvx4XITdG0x3HzRrYNdBegGA8EjOkF5ThCjQbLQ=
 github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506 h1:dvTyvxLcOfjS70UFm7/5Oe+iTOcDcExp5iMYSZVMo+U=
 github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506/go.mod h1:Gv+qglZ5Kxtf4pvpYIx/FBbntZDuvxVH0a6zFNuG+e8=
+github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528 h1:D+346OtGpCnJpAK7eUU1MkdukDc+qRG6dLktK6LAoXs=
+github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528/go.mod h1:+ByFk/d8HkZp54AQgEBbW+hyThXR9iEaDyN+E3tpPXI=
 github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605 h1:8NbHKcKLqMf6EgVJz8Tejf/qbLFtlIopnEdKnrR2U2s=
 github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605/go.mod h1:3yYb4lRMuGQp40rg4CYaYOv9HRXoy7XBc00L/cKzMB4=
 github.com/smartcontractkit/chainlink-common/pkg/monitoring v0.0.0-20261207130604-4e0263244506 h1:O74VMWHNvVe/kk2Dx0mBiBlyWe71fbDN4dEKbTNXi5k=
