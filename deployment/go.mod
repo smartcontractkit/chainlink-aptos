@@ -1,6 +1,6 @@
 module github.com/smartcontractkit/chainlink-aptos/deployment
 
-go 1.27.3
+go 1.27.5
 
 replace github.com/smartcontractkit/chainlink-aptos => ../
 
@@ -165,7 +165,7 @@ require (
 	github.com/smartcontractkit/chainlink-ccip v0.1.1-solana.0.20260921181131-85f0b207aa0b // indirect
 	github.com/smartcontractkit/chainlink-ccip/chains/solana v0.0.0-20260921181131-85f0b207aa0b // indirect
 	github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings v0.0.0-20260921181131-85f0b207aa0b // indirect
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506 // indirect
+	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528 // indirect
 	github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605 // indirect
 	github.com/smartcontractkit/chainlink-protos/cre/go v0.0.0-20261118180951-353e61fe935a // indirect
 	github.com/smartcontractkit/chainlink-protos/linking-service/go v0.0.0-20260528221400-84746b70eeeb // indirect
