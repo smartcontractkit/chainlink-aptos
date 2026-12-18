@@ -61,8 +61,6 @@ github.com/shopspring/decimal v1.4.0 h1:bxl37RwXBklmTi0C79JfXCEBD1cqqHt0bbgBAGFp
 github.com/shopspring/decimal v1.4.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
 github.com/smartcontractkit/chain-selectors v1.0.104 h1:/n9pPGM5W/+r1eHoWZv4VwX9LNS1af4+ICyhM8zKRNM=
 github.com/smartcontractkit/chain-selectors v1.0.104/go.mod h1:qy7whtgG5g+7z0jt0nRyii9bLND9m15NZTzuQPkMZ5w=
-github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506 h1:dvTyvxLcOfjS70UFm7/5Oe+iTOcDcExp5iMYSZVMo+U=
-github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506/go.mod h1:Gv+qglZ5Kxtf4pvpYIx/FBbntZDuvxVH0a6zFNuG+e8=
 github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528 h1:D+346OtGpCnJpAK7eUU1MkdukDc+qRG6dLktK6LAoXs=
 github.com/smartcontractkit/chainlink-common v0.11.2-0.20261217224233-7b3933c37528/go.mod h1:+ByFk/d8HkZp54AQgEBbW+hyThXR9iEaDyN+E3tpPXI=
 github.com/smartcontractkit/libocr v0.0.0-20260810200708-618b5bf7f342 h1:pEcgcjTGA83MzpqbTbyIg9AJrOs62s77SooDdJGIg9w=
