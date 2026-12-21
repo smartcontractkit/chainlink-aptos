@@ -72,7 +72,8 @@ module platform_secondary::storage {
     ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
         let account_address = signer::address_of(account);
         assert!(
-            !is_registered_v1_or_v2(account_address),
+            !is_registered_v1_or_v2(account_address)
+                && !is_migrated_to_v3(account_address),
             error::already_exists(E_ALREADY_REGISTERED)
         );
 
