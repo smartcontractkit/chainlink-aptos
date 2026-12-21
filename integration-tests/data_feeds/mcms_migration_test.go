@@ -295,9 +295,9 @@ func newTestEnvironment(t *testing.T) *testEnvironment {
 	require.True(t, selfOwned)
 	t.Log("MCMS deployed and self-owned")
 
-	first, tx, p1, err := platform.DeployToObject(account, client, account.Address)
+	first, tx, p1, err := platform.DeployToObjectWithMCMS(account, client, account.Address, mcmsAddress)
 	h.wait(tx, err)
-	second, tx, p2, err := secondary.DeployToObject(account, client, account.Address)
+	second, tx, p2, err := secondary.DeployToObjectWithMCMS(account, client, account.Address, mcmsAddress)
 	h.wait(tx, err)
 	e := &testEnvironment{h: h, opts: opts, mcmsAddress: mcmsAddress, first: first, second: second, p1: p1, p2: p2}
 	raw, err := os.ReadFile("testdata/reports.json")
@@ -327,6 +327,7 @@ func TestMCMSMigration(t *testing.T) {
 		"platform":           first,
 		"owner_secondary":    account.Address,
 		"platform_secondary": second,
+		"mcms":               mcmsAddress,
 	})
 	require.NoError(t, err)
 	h.wait(h.submit(aptos.AccountOne, "object_code_deployment", "publish", nil, encodeBytes(t, baseline.Metadata), encodeCode(t, baseline.Bytecode)))

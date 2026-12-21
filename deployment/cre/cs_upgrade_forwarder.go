@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/aptos-labs/aptos-go-sdk"
+	mcmstypes "github.com/smartcontractkit/mcms/types"
 
 	cldf_aptos "github.com/smartcontractkit/chainlink-deployments-framework/chain/aptos"
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
@@ -21,7 +22,8 @@ var _ cldf.ChangeSetV2[UpgradeForwarderConfig] = UpgradeForwarder{}
 // UpgradeForwarderConfig configures UpgradeForwarder.
 type UpgradeForwarderConfig struct {
 	ChainSelector uint64 `json:"chainSelector" yaml:"chainSelector"`
-	// Qualifier selects the CRE MCMS in MCMS mode. Defaults to DefaultQualifier.
+	// Qualifier selects the CRE MCMS, which the forwarder package is compiled against (and which
+	// proposes the upgrade in MCMS mode). Defaults to DefaultQualifier.
 	Qualifier string `json:"qualifier,omitempty" yaml:"qualifier,omitempty"`
 	Zone      Zone   `json:"zone" yaml:"zone"`
 	// MCMS, when set, proposes the upgrade through the CRE MCMS (the code object must be owned by MCMS).
@@ -43,7 +45,7 @@ type UpgradeForwarder struct{}
 
 type upgradeForwarderPlan struct {
 	chain         cldf_aptos.Chain
-	mcms          aptos.AccountAddress // MCMS mode only
+	mcms          aptos.AccountAddress
 	forwarder     forwarder
 	stateOwner    aptos.AccountAddress
 	upgradeNumber string
@@ -71,14 +73,16 @@ func planUpgradeForwarder(env cldf.Environment, cfg UpgradeForwarderConfig) (upg
 	}
 	plan := upgradeForwarderPlan{chain: chain, forwarder: fwd, stateOwner: stateOwner, upgradeNumber: upgradeNumber}
 
-	if cfg.MCMS == nil {
-		return plan, requireDeployerOwnsCodeObject(chain, cfg.Zone, fwd.address)
-	}
-
+	// The forwarder package depends on MCMS (mcms_migration registers the forwarder's MCMS entrypoint
+	// on upgrade), so it compiles against the CRE MCMS in both modes.
 	plan.mcms, err = mcmsAddress(env, cfg.ChainSelector, qualifierOrDefault(cfg.Qualifier))
 	if err != nil {
 		return upgradeForwarderPlan{}, err
 	}
+	if cfg.MCMS == nil {
+		return plan, requireDeployerOwnsCodeObject(chain, cfg.Zone, fwd.address)
+	}
+
 	owned, err := mcmsSelfOwned(chain.Client, plan.mcms)
 	if err != nil {
 		return upgradeForwarderPlan{}, err
@@ -125,7 +129,7 @@ func (UpgradeForwarder) Apply(env cldf.Environment, cfg UpgradeForwarderConfig) 
 		return cldf.ChangesetOutput{}, err
 	}
 	forwarderAddr := plan.forwarder.address
-	pkg, namedAddresses := forwarderPackage(cfg.Zone, forwarderAddr, plan.stateOwner)
+	pkg, namedAddresses := forwarderPackage(cfg.Zone, forwarderAddr, plan.stateOwner, plan.mcms)
 
 	if cfg.MCMS == nil {
 		tx, err := bind.UpgradePackageToObject(plan.chain.DeployerSigner, plan.chain.Client, pkg, namedAddresses, forwarderAddr)
@@ -176,18 +180,21 @@ func (UpgradeForwarder) Apply(env cldf.Environment, cfg UpgradeForwarderConfig) 
 }
 
 // forwarderPackage returns the zone's forwarder package and the named addresses to compile it at its
-// deployed address. The owner named address is only read by init_module, which does not run on an upgrade.
-func forwarderPackage(zone Zone, forwarderAddr, owner aptos.AccountAddress) (contracts.Package, map[string]aptos.AccountAddress) {
+// deployed address. The owner named address is only read by the forwarder's init_module, which does
+// not run on an upgrade.
+func forwarderPackage(zone Zone, forwarderAddr, owner, mcmsAddr aptos.AccountAddress) (contracts.Package, map[string]aptos.AccountAddress) {
 	if zone == ZoneB {
 		return contracts.PlatformSecondary, map[string]aptos.AccountAddress{
 			"platform_secondary": forwarderAddr,
 			"owner_secondary":    owner,
+			"mcms":               mcmsAddr,
 		}
 	}
 
 	return contracts.Platform, map[string]aptos.AccountAddress{
 		"platform": forwarderAddr,
 		"owner":    owner,
+		"mcms":     mcmsAddr,
 	}
 }
 
@@ -219,4 +226,29 @@ func packageUpgradeNumber(client aptos.AptosRpcClient, addr aptos.AccountAddress
 	}
 
 	return "", fmt.Errorf("%s hosts packages %v, expected %s", addr.StringLong(), names, packageName)
+}
+
+// cleanupStagingBatch returns a batch clearing a leftover mcms_deployer staging area, or nothing
+// when it is already clean. It reads chain state directly rather than through the CCIP
+// operation, whose report could be replayed after the area was cleaned.
+func cleanupStagingBatch(chain cldf_aptos.Chain, mcmsContract mcmsbind.MCMS) ([]mcmstypes.BatchOperation, error) {
+	clean, err := utils.IsMCMSStagingAreaClean(chain.Client, mcmsContract.Address())
+	if err != nil {
+		return nil, fmt.Errorf("check MCMS staging area: %w", err)
+	}
+	if clean {
+		return nil, nil
+	}
+	module, function, _, args, err := mcmsContract.MCMSDeployer().Encoder().CleanupStagingArea()
+	if err != nil {
+		return nil, fmt.Errorf("encode cleanup_staging_area: %w", err)
+	}
+	tx, err := utils.GenerateMCMSTx(mcmsContract.Address(), module, function, args)
+	if err != nil {
+		return nil, err
+	}
+	if tx.Data == nil {
+		tx.Data = []byte{}
+	}
+	return singleBatch(chain.Selector, []mcmstypes.Transaction{tx}), nil
 }
