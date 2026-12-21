@@ -99,9 +99,9 @@ func (DeployForwarders) Apply(env cldf.Environment, cfg DeployForwardersConfig) 
 			tx   *api.PendingTransaction
 		)
 		if zone == ZoneB {
-			addr, tx, _, err = platform_secondary.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
+			addr, tx, _, err = platform_secondary.DeployToObjectWithMCMS(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
 		} else {
-			addr, tx, _, err = platform.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
+			addr, tx, _, err = platform.DeployToObjectWithMCMS(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
 		}
 		if err := confirm(chain, tx, err, fmt.Sprintf("deploy %s forwarder (%s)", zone, zone.onChainPackageName())); err != nil {
 			return cldf.ChangesetOutput{}, err
