@@ -1,5 +1,6 @@
 /// The storage module stores all the state associated with the dispatch service.
 module platform::storage {
+    use std::error;
     use std::option;
     use std::string;
     use std::signer;
@@ -20,6 +21,8 @@ module platform::storage {
 
     const E_UNKNOWN_RECEIVER: u64 = 1;
     const E_INVALID_METADATA_LENGTH: u64 = 2;
+    const E_REGISTRATION_CLOSED: u64 = 3;
+    const E_REGISTER_DEPRECATED: u64 = 3;
 
     struct Entry has key, store, drop {
         metadata: Object<Metadata>,
@@ -40,6 +43,12 @@ module platform::storage {
         address_to_typeinfo: SmartTable<address, TypeInfo>
     }
 
+    /// Retained for package layout compatibility. Registration is disabled and
+    /// `register` always aborts.
+    struct RegistrationConfig has key {
+        open: bool
+    }
+
     /// Store the data to dispatch here.
     struct Storage has drop, key {
         metadata: vector<u8>,
@@ -53,49 +62,24 @@ module platform::storage {
         report_id: vector<u8>
     }
 
-    /// Registers an account and callback for future dispatching, and a proof type `T`
-    /// for the callback function to retrieve arguments. Note that the function will
-    /// abort if the account has already been registered.
-    ///
-    /// The address of `account` is used to represent the callback by the dispatcher.
-    /// See the `dispatch` function in `forwarder.move`.
-    ///
-    /// Providing an instance of `T` guarantees that only a privileged module can call `register` for that type.
-    /// The type `T` should ideally only have the `drop` ability and no other abilities to prevent
-    /// copying and persisting in global storage.
+    #[deprecated]
+    /// @deprecated: Registration is disabled; this function always aborts.
+    /// Kept only to preserve the package's public API.
     public fun register<T: drop>(
         account: &signer, callback: FunctionInfo, _proof: T
-    ) acquires Dispatcher, DispatcherV2 {
-        let typename = type_info::type_name<T>();
-        let constructor_ref =
-            object::create_named_object(&storage_signer(), *string::bytes(&typename));
-        let extend_ref = object::generate_extend_ref(&constructor_ref);
-        let metadata =
-            fungible_asset::add_fungibility(
-                &constructor_ref,
-                option::none(),
-                // this was `typename` but it fails due to ENAME_TOO_LONG
-                string::utf8(b"storage"),
-                string::utf8(b"dis"),
-                0,
-                string::utf8(b""),
-                string::utf8(b"")
-            );
-        dispatchable_fungible_asset::register_derive_supply_dispatch_function(
-            &constructor_ref, option::some(callback)
-        );
+    ) {
+        abort error::not_implemented(E_REGISTER_DEPRECATED);
+    }
 
-        let dispatcher = borrow_global_mut<DispatcherV2>(storage_address());
-        smart_table::add(
-            &mut dispatcher.dispatcher,
-            type_info::type_of<T>(),
-            Entry { metadata, extend_ref }
-        );
-        smart_table::add(
-            &mut dispatcher.address_to_typeinfo,
-            signer::address_of(account),
-            type_info::type_of<T>()
-        );
+    /// Stub retained for package API compatibility; registration is disabled.
+    public(friend) fun set_registration_open(open: bool) {
+        abort error::not_implemented(E_REGISTER_DEPRECATED);
+    }
+
+    /// Stub retained for package API compatibility; registration is disabled.
+    #[view]
+    public fun is_registration_open(): bool {
+        false
     }
 
     public entry fun migrate_to_v2(
@@ -329,6 +313,42 @@ module platform::storage {
     }
 
     #[test_only]
+    public fun register_for_test<T: drop>(
+        account: &signer, callback: FunctionInfo, _proof: T
+    ) acquires Dispatcher, DispatcherV2 {
+        let typename = type_info::type_name<T>();
+        let constructor_ref =
+            object::create_named_object(&storage_signer(), *string::bytes(&typename));
+        let extend_ref = object::generate_extend_ref(&constructor_ref);
+        let metadata =
+            fungible_asset::add_fungibility(
+                &constructor_ref,
+                option::none(),
+                // this was `typename` but it fails due to ENAME_TOO_LONG
+                string::utf8(b"storage"),
+                string::utf8(b"dis"),
+                0,
+                string::utf8(b""),
+                string::utf8(b"")
+            );
+        dispatchable_fungible_asset::register_derive_supply_dispatch_function(
+            &constructor_ref, option::some(callback)
+        );
+
+        let dispatcher = borrow_global_mut<DispatcherV2>(storage_address());
+        smart_table::add(
+            &mut dispatcher.dispatcher,
+            type_info::type_of<T>(),
+            Entry { metadata, extend_ref }
+        );
+        smart_table::add(
+            &mut dispatcher.address_to_typeinfo,
+            signer::address_of(account),
+            type_info::type_of<T>()
+        );
+    }
+
+    #[test_only]
     fun register_deprecated<T: drop>(
         account: &signer, callback: FunctionInfo, _proof: T
     ) acquires Dispatcher {
@@ -379,6 +399,21 @@ module platform::storage {
     #[test_only]
     public fun test_callback<T: key>(_metadata: Object<T>): option::Option<u128> {
         option::none()
+    }
+
+    #[test_only]
+    fun test_callback_info(publisher: &signer): FunctionInfo {
+        aptos_framework::function_info::new_function_info(
+            publisher,
+            string::utf8(b"storage"),
+            string::utf8(b"test_callback")
+        )
+    }
+
+    #[test(publisher = @platform)]
+    #[expected_failure(abort_code = 0xC0003, location = Self)]
+    fun test_register_disabled(publisher: &signer) {
+        register(publisher, test_callback_info(publisher), TestProof {});
     }
 
     #[test(publisher = @platform)]
@@ -499,7 +534,7 @@ module platform::storage {
         // test the upgraded register function
         {
             let derived_addr = signer::address_of(&derived_publisher3);
-            register(&derived_publisher3, test_callback, TestProof4 {});
+            register_for_test(&derived_publisher3, test_callback, TestProof4 {});
 
             let dispatcher = borrow_global<Dispatcher>(storage_address());
             assert!(

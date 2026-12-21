@@ -26,6 +26,7 @@ module platform_secondary::forwarder {
     const E_NOT_PROPOSED_OWNER: u64 = 14;
     const E_CONFIG_ID_NOT_FOUND: u64 = 15;
     const E_INVALID_REPORT_VERSION: u64 = 16;
+    const E_REGISTER_DEPRECATED: u64 = 3;
 
     const MAX_ORACLES: u64 = 31;
 
@@ -170,6 +171,11 @@ module platform_secondary::forwarder {
                 signers: vector::empty()
             }
         );
+    }
+
+    /// Stub retained for package API compatibility; registration is disabled.
+    public entry fun set_registration_open(authority: &signer, open: bool) {
+        abort error::not_implemented(E_REGISTER_DEPRECATED);
     }
 
     use aptos_std::aptos_hash::blake2b_256;
