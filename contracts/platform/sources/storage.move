@@ -21,7 +21,6 @@ module platform::storage {
 
     const E_UNKNOWN_RECEIVER: u64 = 1;
     const E_INVALID_METADATA_LENGTH: u64 = 2;
-    const E_REGISTRATION_CLOSED: u64 = 3;
     const E_REGISTER_DEPRECATED: u64 = 3;
     const E_ALREADY_REGISTERED: u64 = 4;
 

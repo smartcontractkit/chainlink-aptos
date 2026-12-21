@@ -61,7 +61,6 @@ func NewStorage(address aptos.AccountAddress, client aptos.AptosRpcClient) Stora
 const (
 	E_UNKNOWN_RECEIVER        uint64 = 1
 	E_INVALID_METADATA_LENGTH uint64 = 2
-	E_REGISTRATION_CLOSED     uint64 = 3
 	E_REGISTER_DEPRECATED     uint64 = 3
 	E_ALREADY_REGISTERED      uint64 = 4
 )
