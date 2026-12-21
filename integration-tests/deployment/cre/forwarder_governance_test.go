@@ -272,6 +272,60 @@ func Test_ForwarderGovernance(t *testing.T) {
 		require.Equal(t, "1", upgradeNumber(t, chain, secondaryAddr))
 		require.Equal(t, keysB, configOracles(t, chain, secondaryAddr, contracts.PlatformSecondary, 2, 1), "the upgrade keeps zone-b's config")
 	})
+
+	t.Run("MCMS hands zone-a state and code object back to the deployer", func(t *testing.T) {
+		registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
+		mcmsCodeObjectOwner, err := registry.GetRegisteredOwnerAddress(nil, primaryAddr)
+		require.NoError(t, err)
+		require.Equal(t, mcmsCodeObjectOwner, codeObjectOwnerOf(t, chain, primaryAddr))
+
+		zoneA := []cre.Zone{cre.ZoneA}
+		codeObjectCfg := cre.ForwarderCodeObjectTransferConfig{ChainSelector: selector, Zones: zoneA, To: deployer.StringLong(), TimelockConfig: *timelock}
+
+		var out cldf.ChangesetOutput
+		env, out = apply(t, env, cre.TransferForwarderOwnership{}, cre.TransferForwarderOwnershipConfig{
+			ChainSelector: selector, Zones: zoneA, To: deployer.StringLong(), MCMS: timelock,
+		})
+		execute(t, env, out)
+		env, out = apply(t, env, cre.TransferForwarderCodeObject{}, codeObjectCfg)
+		execute(t, env, out)
+
+		env, _ = apply(t, env, cre.AcceptForwarderOwnership{}, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector, Zones: zoneA})
+		tx, err := registry.AcceptCodeObject(&bind.TransactOpts{Signer: chain.DeployerSigner}, primaryAddr)
+		require.NoError(t, err)
+		require.NoError(t, chain.Confirm(tx.Hash))
+		require.Equal(t, mcmsCodeObjectOwner, codeObjectOwnerOf(t, chain, primaryAddr), "accepting alone does not move the object")
+
+		env, out = apply(t, env, cre.ExecuteForwarderCodeObjectTransfer{}, codeObjectCfg)
+		execute(t, env, out)
+
+		require.Equal(t, deployer, codeObjectOwnerOf(t, chain, primaryAddr))
+		owner, err := primary.Forwarder().GetOwner(nil)
+		require.NoError(t, err)
+		require.Equal(t, deployer, owner)
+		owned, err := registry.IsOwnedCodeObject(nil, primaryAddr)
+		require.NoError(t, err)
+		require.False(t, owned, "MCMS no longer owns zone-a's code object")
+		require.ErrorContains(t, cre.TransferForwarderCodeObject{}.VerifyPreconditions(env, codeObjectCfg), "not its MCMS owner")
+
+		env, _ = apply(t, env, cre.UpgradeForwarder{}, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneA})
+		require.Equal(t, "2", upgradeNumber(t, chain, primaryAddr), "the deployer can upgrade zone-a again")
+		require.Equal(t, keysA, configOracles(t, chain, primaryAddr, contracts.Platform, 3, 1), "the hand-back keeps zone-a's config")
+	})
+}
+
+// codeObjectOwnerOf reads 0x1::object::ObjectCore.owner of a code object.
+func codeObjectOwnerOf(t *testing.T, chain cldf_aptos.Chain, obj aptos.AccountAddress) aptos.AccountAddress {
+	t.Helper()
+	res, err := chain.Client.AccountResource(obj, "0x1::object::ObjectCore")
+	require.NoError(t, err)
+	data, ok := res["data"].(map[string]any)
+	require.True(t, ok)
+	s, ok := data["owner"].(string)
+	require.True(t, ok)
+	var owner aptos.AccountAddress
+	require.NoError(t, owner.ParseStringRelaxed(s))
+	return owner
 }
 
 // upgradeNumber reads the upgrade_number of the single package published at addr.
