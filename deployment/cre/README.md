@@ -20,7 +20,7 @@ Each forwarder package includes `mcms_migration`. Its `init_module` runs when th
 | # | changeset | mode | notes |
 |---|---|---|---|
 | 1 | `DeployCREMCMS` | direct deploy + proposal | Deploys and configures MCMS and transfers ownership to itself. The proposal accepts that ownership and sets the min delay. **Execute it before step 2.** |
-| 2a | `DeployForwarders` | direct | New forwarders. Publishes `platform` (zone-a) and/or `platform_secondary` (zone-b) with the deployer key, compiled against the MCMS from `Qualifier`, and records the `AptosForwarder` refs. Owner defaults to the deployer. |
+| 2a | `DeployForwarders` | direct | New forwarders. Publishes `platform` (zone-a) or `platform_secondary` (zone-b), one zone per run, with the deployer key, compiled against the MCMS from `Qualifier`, and records the `AptosForwarder` refs. Owner defaults to the deployer. |
 | 2b | `UpgradeForwarder` | direct, or MCMS | Existing forwarders. Upgrading to code with `mcms_migration` registers the entrypoint. A code object already registered through `RegisterForwarderCodeObjects` keeps its registration and owner account. |
 | 3 | `TransferForwarderOwnership` | direct, or MCMS | **Direct:** the deployer proposes `To`, which defaults to each forwarder's MCMS owner account. A native multisig owner (prod) proposes it with its own tooling. **MCMS:** hands a forwarder back out through the entrypoint; `To` is required. |
 | 4 | `AcceptForwarderOwnership` | MCMS, or direct | **MCMS:** the forwarder's MCMS owner account accepts through the entrypoint; it must be the pending owner. **Direct:** the deployer accepts. |

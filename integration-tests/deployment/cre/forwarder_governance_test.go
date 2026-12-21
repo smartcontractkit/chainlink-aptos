@@ -56,7 +56,7 @@ func Test_ForwarderGovernance(t *testing.T) {
 	timelock := &cldfproposalutils.TimelockConfig{MinDelay: time.Second, MCMSAction: mcmstypes.TimelockActionSchedule}
 
 	t.Run("forwarders cannot be deployed before the MCMS", func(t *testing.T) {
-		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector})
+		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneA})
 		require.ErrorContains(t, err, "AptosManyChainMultisig")
 	})
 
@@ -94,7 +94,8 @@ func Test_ForwarderGovernance(t *testing.T) {
 	})
 
 	// ===== 2. Forwarders, deployed and owned by the deployer, registered with MCMS =====
-	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector})
+	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneA})
+	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneB})
 	primaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneA))
 	secondaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneB))
 	primary := platform.Bind(primaryAddr, chain.Client)
@@ -119,7 +120,7 @@ func Test_ForwarderGovernance(t *testing.T) {
 	require.NotEqual(t, primaryMCMSOwner, secondaryMCMSOwner, "each forwarder has its own MCMS owner account")
 
 	t.Run("forwarders cannot be deployed twice", func(t *testing.T) {
-		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zones: []cre.Zone{cre.ZoneB}})
+		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneB})
 		require.ErrorContains(t, err, "datastore conflict")
 	})
 
@@ -267,7 +268,8 @@ func Test_ForwarderGovernance(t *testing.T) {
 		env, out = apply(t, env, cre.TransferForwarderCodeObject{}, codeObjectCfg)
 		execute(t, env, out)
 
-		env, _ = apply(t, env, cre.AcceptForwarderOwnership{}, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector, Zones: zoneA})
+		// Both zones: zone-b was already accepted above and is skipped.
+		env, _ = apply(t, env, cre.AcceptForwarderOwnership{}, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector})
 		tx, err := registry.AcceptCodeObject(&bind.TransactOpts{Signer: chain.DeployerSigner}, primaryAddr)
 		require.NoError(t, err)
 		require.NoError(t, chain.Confirm(tx.Hash))

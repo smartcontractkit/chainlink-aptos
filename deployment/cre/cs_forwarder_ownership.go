@@ -190,6 +190,15 @@ func planAccept(env cldf.Environment, cfg AcceptForwarderOwnershipConfig) (accep
 			}
 			acceptorDesc = "its MCMS owner account"
 		}
+		owner, err := fwd.owner()
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if owner == acceptor {
+			env.Logger.Infow("Forwarder already owned by the acceptor, skipping", "zone", zone, "forwarder", fwd.address.StringLong(), "owner", owner.StringLong())
+			continue
+		}
 		pending, err := fwd.pendingOwner(chain.Client)
 		if err != nil {
 			errs = append(errs, err)
@@ -227,6 +236,9 @@ func (AcceptForwarderOwnership) Apply(env cldf.Environment, cfg AcceptForwarderO
 		return cldf.ChangesetOutput{}, nil
 	}
 
+	if len(plan.targets) == 0 {
+		return cldf.ChangesetOutput{}, nil
+	}
 	txs := make([]mcmstypes.Transaction, 0, len(plan.targets))
 	for _, t := range plan.targets {
 		tx, err := forwarderTx(t.fwd.encoder.AcceptOwnership())

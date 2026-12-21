@@ -20,6 +20,7 @@ import (
 	"github.com/smartcontractkit/chainlink-aptos/bindings/mcms"
 	mcmstest "github.com/smartcontractkit/chainlink-aptos/bindings/mcms_test"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/platform"
+	"github.com/smartcontractkit/chainlink-aptos/bindings/platform_secondary"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/regulated_token"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/test_token/bnm_registrar"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/test_token/lnr_registrar"
@@ -44,6 +45,7 @@ var GlobalFunctionInfo = bind.CombineFunctionInfos(
 	mcms.FunctionInfo,
 	mcmstest.FunctionInfo,
 	platform.FunctionInfo,
+	platform_secondary.FunctionInfo,
 	regulated_token.FunctionInfo,
 	regulated_token_pool.FunctionInfo,
 	test_token.FunctionInfo,
