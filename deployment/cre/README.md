@@ -109,15 +109,19 @@ This happened to the staging zone-b forwarder (`0xf1099f13…2fdd3`, held by `0x
 
 ## Status
 
-Staging zone-a (`0x516e771e…f9c99`, staging MCMS `0x71a4f21e…6d34`, registered owner `0x31121c0c…5d34`):
-- [ ] Move state and code object back to the deployer (`TransferForwarderCodeObject`, deployer `accept_code_object`, `ExecuteForwarderCodeObjectTransfer`).
-- [ ] Deployer upgrades to the current code; `init_module` reuses the existing registration.
-- [ ] `migrate_to_v3` for the staging receivers.
-- [ ] Deployer `transfer_ownership(0x31121c0c…)`, then `AcceptForwarderOwnership` through MCMS.
-- [ ] Deployer `object::transfer_call(0x516e…, 0x31121c0c…)`; check `is_owned_code_object` and an MCMS `SetForwarderConfig`.
+Staging zone-a (`0x516e771e…f9c99`, staging MCMS `0x71a4f21e…6d34`, registered owner `0x31121c0c…5d34`): done.
+- [x] State moved to the deployer (`transfer_ownership(deployer)`, then the deployer's `forwarder::accept_ownership`).
+- [x] Code object moved to the deployer (`TransferForwarderCodeObject`, deployer `accept_code_object`, `ExecuteForwarderCodeObjectTransfer`).
+- [x] Deployer upgraded to the new code; `init_module` reused the existing registration. It runs an earlier revision that also records transmission sequence numbers, so the current code (which drops them) is not a compatible upgrade for it.
+- [x] `migrate_to_v3` for the staging receivers (data-feeds registry and canary); `DispatcherV2` is empty.
+- [x] Deployer `transfer_ownership(0x31121c0c…)`, then `AcceptForwarderOwnership` through MCMS.
+- [x] Deployer `object::transfer_call(0x516e…, 0x31121c0c…)`; `is_owned_code_object` is true and reports land.
 
 Staging zone-b: code object frozen at `0xd5ad6579…e6f6`; redeploy.
 
 Prod (`data-feeds-cre-prod`):
 - [ ] Deploy a prod MCMS on aptos-testnet and aptos-mainnet, and register the pipelines with a prod signer profile.
-- [ ] Per forwarder: the native multisig upgrades to the current code, sends `transfer_ownership(get_registered_owner_address(F))` and `object::transfer_call(F, same address)`; MCMS accepts state ownership.
+- [ ] Per forwarder: the native multisig upgrades to the current code.
+- [ ] Per forwarder: list its registered receivers by reading the `DispatcherV2.address_to_typeinfo` SmartTable buckets (`POST /tables/{handle}/item`), then call `migrate_to_v3` for them (one address per transaction if a bucket is large).
+- [ ] Per forwarder: verify `is_migrated_to_v3` for every receiver and that `DispatcherV2` is empty, then confirm reports still land for each receiver.
+- [ ] Per forwarder: the native multisig sends `transfer_ownership(get_registered_owner_address(F))` and `object::transfer_call(F, same address)`; MCMS accepts state ownership (`AcceptForwarderOwnership`).
