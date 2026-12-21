@@ -39,8 +39,8 @@ type RegisterForwarderCodeObjectsConfig struct {
 //  2. the current owner calls 0x1::object::transfer_call(<forwarder>, <code object owner>), using the
 //     address this changeset logs for each zone (mcms_registry::get_preexisting_code_object_owner_address).
 //
-// The code object owner is NOT the adapter's MCMS owner account. Sending the object there leaves the
-// forwarder un-upgradable.
+// Forwarders published or upgraded with the mcms_migration module are registered by it already and do
+// not need this changeset.
 type RegisterForwarderCodeObjects struct{}
 
 type codeObjectRegistration struct {
@@ -156,7 +156,7 @@ func (RegisterForwarderCodeObjects) Apply(env cldf.Environment, cfg RegisterForw
 		}
 		txs = append(txs, tx)
 
-		env.Logger.Infow("Registering forwarder code object with MCMS. After the proposal executes, the current owner must transfer the code object to codeObjectOwner with 0x1::object::transfer_call(forwarder, codeObjectOwner). Do NOT send it to the adapter's MCMS owner account.",
+		env.Logger.Infow("Registering forwarder code object with MCMS. After the proposal executes, the current owner must transfer the code object to codeObjectOwner with 0x1::object::transfer_call(forwarder, codeObjectOwner). ",
 			"zone", reg.zone,
 			"forwarder", reg.forwarder.StringLong(),
 			"codeObjectOwner", reg.owner.StringLong(),

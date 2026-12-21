@@ -3,6 +3,7 @@ package cre
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/aptos-labs/aptos-go-sdk"
@@ -13,7 +14,6 @@ import (
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 
 	"github.com/smartcontractkit/chainlink-aptos/bindings/bind"
-	adapterbind "github.com/smartcontractkit/chainlink-aptos/bindings/forwarder_mcms_adapter"
 	mcmsbind "github.com/smartcontractkit/chainlink-aptos/bindings/mcms"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/platform"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/platform_secondary"
@@ -56,49 +56,6 @@ func mcmsAddress(env cldf.Environment, chainSelector uint64, qualifier string) (
 	return lookupRef(env, chainSelector, AptosMCMSType, qualifier)
 }
 
-// adapterInfo is a deployed adapter: its package address and its MCMS owner account.
-type adapterInfo struct {
-	address aptos.AccountAddress
-	owner   aptos.AccountAddress
-}
-
-// loadAdapter resolves the adapter from the datastore and cross-checks it on chain: the recorded
-// owner must be the account the adapter actually signs as, and the adapter must have been
-// compiled against the forwarders the datastore names for each zone.
-func loadAdapter(env cldf.Environment, chain cldf_aptos.Chain, qualifier string) (adapterInfo, error) {
-	addr, err := lookupRef(env, chain.Selector, AptosForwarderMcmsAdapterType, qualifier)
-	if err != nil {
-		return adapterInfo{}, err
-	}
-	recordedOwner, err := lookupRef(env, chain.Selector, AptosForwarderMcmsAdapterOwnerType, qualifier)
-	if err != nil {
-		return adapterInfo{}, err
-	}
-	adapter := adapterbind.Bind(addr, chain.Client)
-	owner, err := adapter.MCMSOwnerAddress(nil)
-	if err != nil {
-		return adapterInfo{}, fmt.Errorf("read adapter %s on chain (has its publish proposal executed?): %w", addr.StringLong(), err)
-	}
-	if owner != recordedOwner {
-		return adapterInfo{}, fmt.Errorf("adapter %s signs as %s but the datastore records owner %s", addr.StringLong(), owner.StringLong(), recordedOwner.StringLong())
-	}
-	primary, secondary, err := adapter.Forwarders(nil)
-	if err != nil {
-		return adapterInfo{}, err
-	}
-	for zone, onChain := range map[Zone]aptos.AccountAddress{ZoneA: primary, ZoneB: secondary} {
-		fwd, err := forwarderAddress(env, chain.Selector, zone)
-		if err != nil {
-			return adapterInfo{}, err
-		}
-		if fwd != onChain {
-			return adapterInfo{}, fmt.Errorf("adapter %s governs %s for %s, but the datastore's %s forwarder is %s",
-				addr.StringLong(), onChain.StringLong(), zone, zone, fwd.StringLong())
-		}
-	}
-	return adapterInfo{address: addr, owner: owner}, nil
-}
-
 // forwarderContract is the part of the (separately generated) platform and platform_secondary
 // forwarder bindings this package uses.
 type forwarderContract interface {
@@ -109,11 +66,22 @@ type forwarderContract interface {
 	AcceptOwnership(opts *bind.TransactOpts) (*api.PendingTransaction, error)
 }
 
-func bindForwarder(zone Zone, addr aptos.AccountAddress, client aptos.AptosRpcClient) forwarderContract {
+// forwarderEncoder is the part of the forwarder bindings' Encoder used to build MCMS transactions
+// that call the forwarder's mcms_entrypoint.
+type forwarderEncoder interface {
+	SetConfig(donID uint32, configVersion uint32, f byte, oracles [][]byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	ClearConfig(donID uint32, configVersion uint32) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	TransferOwnership(to aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	AcceptOwnership() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+}
+
+func bindForwarder(zone Zone, addr aptos.AccountAddress, client aptos.AptosRpcClient) (forwarderContract, forwarderEncoder) {
 	if zone == ZoneB {
-		return platform_secondary.Bind(addr, client).Forwarder()
+		c := platform_secondary.Bind(addr, client).Forwarder()
+		return c, c.Encoder()
 	}
-	return platform.Bind(addr, client).Forwarder()
+	c := platform.Bind(addr, client).Forwarder()
+	return c, c.Encoder()
 }
 
 // forwarder is a zone's forwarder resolved from the datastore.
@@ -121,6 +89,7 @@ type forwarder struct {
 	zone     Zone
 	address  aptos.AccountAddress
 	contract forwarderContract
+	encoder  forwarderEncoder
 }
 
 func loadForwarder(env cldf.Environment, chain cldf_aptos.Chain, zone Zone) (forwarder, error) {
@@ -128,7 +97,8 @@ func loadForwarder(env cldf.Environment, chain cldf_aptos.Chain, zone Zone) (for
 	if err != nil {
 		return forwarder{}, err
 	}
-	return forwarder{zone: zone, address: addr, contract: bindForwarder(zone, addr, chain.Client)}, nil
+	contract, encoder := bindForwarder(zone, addr, chain.Client)
+	return forwarder{zone: zone, address: addr, contract: contract, encoder: encoder}, nil
 }
 
 func (f forwarder) owner() (aptos.AccountAddress, error) {
@@ -188,8 +158,42 @@ func (f forwarder) requireOwner(want aptos.AccountAddress, wantDesc string) erro
 	return nil
 }
 
-// packageNames lists the Move package names published at addr.
-func packageNames(client aptos.AptosRpcClient, addr aptos.AccountAddress) ([]string, error) {
+// hasMCMSEntrypoint reports whether the zone's forwarder package includes the mcms_migration module,
+// i.e. was published or upgraded with code that registers forwarder::mcms_entrypoint.
+func (f forwarder) hasMCMSEntrypoint(client aptos.AptosRpcClient) (bool, error) {
+	modules, err := packageModules(client, f.address, f.zone.onChainPackageName())
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(modules, mcmsMigrationModule), nil
+}
+
+// packageModules lists the module names of the named package published at addr.
+func packageModules(client aptos.AptosRpcClient, addr aptos.AccountAddress, packageName string) ([]string, error) {
+	pkgs, err := packageRegistry(client, addr)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range pkgs {
+		if name, _ := p["name"].(string); name != packageName {
+			continue
+		}
+		modules, _ := p["modules"].([]any)
+		names := make([]string, 0, len(modules))
+		for _, m := range modules {
+			if mm, ok := m.(map[string]any); ok {
+				if name, ok := mm["name"].(string); ok {
+					names = append(names, name)
+				}
+			}
+		}
+		return names, nil
+	}
+	return nil, fmt.Errorf("package %s not found at %s", packageName, addr.StringLong())
+}
+
+// packageRegistry reads the packages of 0x1::code::PackageRegistry at addr.
+func packageRegistry(client aptos.AptosRpcClient, addr aptos.AccountAddress) ([]map[string]any, error) {
 	res, err := client.AccountResource(addr, "0x1::code::PackageRegistry")
 	if err != nil {
 		return nil, fmt.Errorf("read PackageRegistry at %s: %w", addr.StringLong(), err)
@@ -198,17 +202,28 @@ func packageNames(client aptos.AptosRpcClient, addr aptos.AccountAddress) ([]str
 	if !ok {
 		return nil, fmt.Errorf("unexpected PackageRegistry at %s", addr.StringLong())
 	}
-	pkgs, ok := data["packages"].([]any)
+	raw, ok := data["packages"].([]any)
 	if !ok {
 		return nil, fmt.Errorf("unexpected PackageRegistry packages at %s", addr.StringLong())
 	}
-	var names []string
-	for _, p := range pkgs {
-		m, ok := p.(map[string]any)
-		if !ok {
-			continue
+	pkgs := make([]map[string]any, 0, len(raw))
+	for _, p := range raw {
+		if m, ok := p.(map[string]any); ok {
+			pkgs = append(pkgs, m)
 		}
-		if name, ok := m["name"].(string); ok {
+	}
+	return pkgs, nil
+}
+
+// packageNames lists the Move package names published at addr.
+func packageNames(client aptos.AptosRpcClient, addr aptos.AccountAddress) ([]string, error) {
+	pkgs, err := packageRegistry(client, addr)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(pkgs))
+	for _, p := range pkgs {
+		if name, ok := p["name"].(string); ok {
 			names = append(names, name)
 		}
 	}

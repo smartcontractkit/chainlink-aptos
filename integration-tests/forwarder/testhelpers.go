@@ -1,11 +1,10 @@
-// Package forwarder contains integration tests for governing the CRE forwarders
-// (platform + platform_secondary) through MCMS via the forwarder_mcms_adapter package.
+// Package forwarder contains integration tests for the CRE forwarders (platform +
+// platform_secondary): in-place upgrades of deployed forwarders and governance through MCMS.
 package forwarder
 
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -26,18 +25,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-aptos/bindings/bind"
-	"github.com/smartcontractkit/chainlink-aptos/bindings/compile"
 	"github.com/smartcontractkit/chainlink-aptos/bindings/mcms"
-	"github.com/smartcontractkit/chainlink-aptos/bindings/platform"
-	"github.com/smartcontractkit/chainlink-aptos/bindings/platform_secondary"
-	"github.com/smartcontractkit/chainlink-aptos/contracts"
 	"github.com/smartcontractkit/chainlink-aptos/deployment/ccip/utils"
-	"github.com/smartcontractkit/chainlink-aptos/relayer/codec"
 )
 
-const adapterModule = "adapter"
-
-// deployment is everything the adapter tests act on.
+// deployment is everything the forwarder tests act on.
 type deployment struct {
 	client        aptos.AptosRpcClient
 	deployer      *aptos.Account
@@ -46,16 +38,6 @@ type deployment struct {
 	mcmsAddress aptos.AccountAddress
 	mcms        mcms.MCMS
 	signerKeys  []*ecdsa.PrivateKey
-
-	primaryAddress   aptos.AccountAddress
-	primary          platform.Platform
-	secondaryAddress aptos.AccountAddress
-	secondary        platform_secondary.PlatformSecondary
-
-	adapterAddress aptos.AccountAddress
-	// adapterOwner is the MCMS owner account of the adapter: the address MCMS signs as when
-	// calling through the adapter, and the owner of the adapter's code object.
-	adapterOwner aptos.AccountAddress
 }
 
 func (d *deployment) opts() *bind.TransactOpts {
@@ -67,6 +49,11 @@ func (d *deployment) wait(err error, tx *api.PendingTransaction) error {
 		return err
 	}
 	return d.waitHash(tx.Hash)
+}
+
+// send waits for a transaction in the (tx, err) order bindings return.
+func (d *deployment) send(tx *api.PendingTransaction, err error) error {
+	return d.wait(err, tx)
 }
 
 func (d *deployment) waitHash(hash string) error {
@@ -94,23 +81,6 @@ func newDeployment(client aptos.AptosRpcClient, deployer *aptos.Account) (*deplo
 		deployer:      deployer,
 		chainSelector: mcmstypes.ChainSelector(details.ChainSelector),
 	}, nil
-}
-
-// deployForwarders deploys the real platform and platform_secondary packages, owned by the
-// deployer (standing in for the native multisig that owns them in production).
-func (d *deployment) deployForwarders() error {
-	addr, tx, p, err := platform.DeployToObject(d.deployer, d.client, d.deployer.AccountAddress())
-	if err := d.wait(err, tx); err != nil {
-		return fmt.Errorf("deploy platform: %w", err)
-	}
-	d.primaryAddress, d.primary = addr, p
-
-	addr, tx, s, err := platform_secondary.DeployToObject(d.deployer, d.client, d.deployer.AccountAddress())
-	if err := d.wait(err, tx); err != nil {
-		return fmt.Errorf("deploy platform_secondary: %w", err)
-	}
-	d.secondaryAddress, d.secondary = addr, s
-	return nil
 }
 
 // deployMCMS deploys MCMS, configures the bypasser role as 2-of-2 with fresh signer keys, and
@@ -158,77 +128,13 @@ func (d *deployment) deployMCMS(ctx context.Context) error {
 	return nil
 }
 
-// adapterNamedAddresses returns the named addresses to compile the adapter against the deployed
-// forwarders and MCMS, at the given adapter address.
-func (d *deployment) adapterNamedAddresses(adapterAddress aptos.AccountAddress) map[string]aptos.AccountAddress {
-	return map[string]aptos.AccountAddress{
-		"forwarder_mcms_adapter": adapterAddress,
-		"mcms":                   d.mcmsAddress,
-		"platform":               d.primaryAddress,
-		"platform_secondary":     d.secondaryAddress,
-		// only needed to compile the forwarder dependencies
-		"owner":           d.deployer.AccountAddress(),
-		"owner_secondary": d.deployer.AccountAddress(),
-	}
-}
-
-// publishAdapter publishes the adapter through MCMS (mcms_deployer), so its code object is owned
-// by MCMS from the start.
-func (d *deployment) publishAdapter(ctx context.Context) error {
-	registry := d.mcms.MCMSRegistry()
-	seed := fmt.Sprintf("forwarder_mcms_adapter_%d", time.Now().UnixNano())
-
-	adapterAddress, err := registry.GetNewCodeObjectAddress(nil, []byte(seed))
-	if err != nil {
-		return fmt.Errorf("get new code object address: %w", err)
-	}
-	adapterOwner, err := registry.GetNewCodeObjectOwnerAddress(nil, []byte(seed))
-	if err != nil {
-		return fmt.Errorf("get new code object owner address: %w", err)
-	}
-
-	payload, err := compile.CompilePackage(contracts.ForwarderMcmsAdapter, d.adapterNamedAddresses(adapterAddress))
-	if err != nil {
-		return fmt.Errorf("compile adapter: %w", err)
-	}
-	ops, err := utils.CreateChunksAndStage(payload, d.mcms, uint64(d.chainSelector), seed, nil)
-	if err != nil {
-		return fmt.Errorf("create publish ops: %w", err)
-	}
-	if err := d.executeProposal(ctx, "Publish forwarder_mcms_adapter", ops...); err != nil {
-		return fmt.Errorf("publish adapter: %w", err)
-	}
-	d.adapterAddress, d.adapterOwner = adapterAddress, adapterOwner
-	return nil
-}
-
-// adapterCall builds an MCMS op calling adapter::<function> with the given BCS-encoded args.
-func (d *deployment) adapterCall(function string, types []string, values []any) (mcmstypes.Operation, error) {
-	data, err := bcsArgs(types, values)
-	if err != nil {
-		return mcmstypes.Operation{}, err
-	}
-	tx, err := aptossdk.NewTransaction(
-		string(contracts.ForwarderMcmsAdapter),
-		adapterModule,
-		function,
-		d.adapterAddress,
-		data,
-		"ForwarderMcmsAdapter",
-		nil,
-	)
-	if err != nil {
-		return mcmstypes.Operation{}, err
-	}
-	return mcmstypes.Operation{ChainSelector: d.chainSelector, Transaction: tx}, nil
-}
-
-// mcmsOp builds an MCMS op from a binding encoder result targeting an MCMS module.
+// mcmsOp builds an MCMS op from a binding encoder result. MCMS calls the module's mcms_entrypoint
+// (MCMS modules, or a forwarder that registered its entrypoint).
 func (d *deployment) mcmsOp(module bind.ModuleInformation, function string, _ []aptos.TypeTag, args [][]byte, err error) (mcmstypes.Operation, error) {
 	if err != nil {
 		return mcmstypes.Operation{}, err
 	}
-	tx, err := utils.GenerateMCMSTx(d.mcmsAddress, module, function, args)
+	tx, err := utils.GenerateMCMSTx(module.Address, module, function, args)
 	if err != nil {
 		return mcmstypes.Operation{}, err
 	}
@@ -327,20 +233,6 @@ func (d *deployment) executeProposal(ctx context.Context, description string, op
 	return nil
 }
 
-// view calls a no-arg view function on the adapter.
-func (d *deployment) adapterView(function string, out any) error {
-	c := bind.NewBoundContract(d.adapterAddress, string(contracts.ForwarderMcmsAdapter), adapterModule, d.client)
-	module, fn, typeTags, args, err := c.Encode(function, nil, nil, nil)
-	if err != nil {
-		return err
-	}
-	res, err := c.Call(nil, module, fn, typeTags, args)
-	if err != nil {
-		return fmt.Errorf("view %s: %w", function, err)
-	}
-	return codec.DecodeAptosJsonArray(res, out)
-}
-
 // codeObjectOwner reads 0x1::object::ObjectCore.owner, i.e. who can upgrade a code object.
 func (d *deployment) codeObjectOwner(obj aptos.AccountAddress) (aptos.AccountAddress, error) {
 	var owner aptos.AccountAddress
@@ -369,27 +261,4 @@ func requireAbort(t *testing.T, err error, name, code string) {
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), name) || strings.Contains(err.Error(), code),
 		"expected abort %s (%s), got: %v", name, code, err)
-}
-
-// bcsArgs BCS-encodes and concatenates args: the `data` format mcms_entrypoint decodes.
-func bcsArgs(types []string, values []any) ([]byte, error) {
-	c := bind.NewBoundContract(aptos.AccountAddress{}, "", "", nil)
-	_, _, _, args, err := c.Encode("", nil, types, values)
-	if err != nil {
-		return nil, err
-	}
-	return aptossdk.ArgsToData(args), nil
-}
-
-// oracleKeys returns n distinct 32-byte ed25519 public keys.
-func oracleKeys(n int) ([][]byte, error) {
-	keys := make([][]byte, n)
-	for i := range keys {
-		pub, _, err := ed25519.GenerateKey(nil)
-		if err != nil {
-			return nil, err
-		}
-		keys[i] = pub
-	}
-	return keys, nil
 }

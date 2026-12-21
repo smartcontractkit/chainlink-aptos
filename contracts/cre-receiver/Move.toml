@@ -10,6 +10,11 @@ owner = "_"
 platform_secondary = "_"
 owner_secondary = "_"
 
+# Any ChainlinkManyChainMultisig package on the network: the platform dependency needs it to
+# exist at publish. It does not govern this package or the forwarder.
+mcms = "_"
+# Required by the MCMS dependency; 0x0 keeps its resource-account init path disabled.
+mcms_owner = "0x0"
 [dependencies]
 AptosFramework = { git = "https://github.com/aptos-labs/aptos-core.git", rev = "16beac69835f3a71564c96164a606a23f259099a", subdir = "aptos-move/framework/aptos-framework" }
 ChainlinkPlatform = { local = "../platform" }
@@ -21,5 +26,6 @@ platform = "0x100"
 owner = "0xcafe"
 platform_secondary = "0x200"
 owner_secondary = "0x22"
+mcms = "0x4000"
 
 [dev-dependencies]

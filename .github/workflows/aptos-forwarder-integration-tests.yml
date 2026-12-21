@@ -1,0 +1,39 @@
+name: Forwarder Integration Tests
+permissions:
+  contents: read
+on:
+  push:
+    branches:
+      - develop
+      - main
+  pull_request:
+
+jobs:
+  test:
+    name: Forwarder Integration Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out chainlink-aptos
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: integration-tests/go.mod
+
+      - name: Install Aptos CLI
+        uses: aptos-labs/actions/install-aptos-cli@528ef7ad9427a8c0720ea3eea790a9190d6e377d # 2026-04-09
+        with:
+          CLI_VERSION: 9.1.0
+
+      - name: Run forwarder MCMS migration test
+        run: |
+          cd integration-tests
+          go test ./forwarder -timeout 10m -v
+
+      - name: Run CRE deployment tests
+        run: |
+          cd integration-tests
+          go test -p=1 -timeout=30m ./deployment/cre/...
