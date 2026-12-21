@@ -247,9 +247,8 @@ func (l *AptosLogPoller) syncTransmitterTxs(ctx context.Context, transmitter apt
 				continue
 			}
 
-			// Skip only a Move abort the VM placed in the offramp at one of the
-			// codes asserted before the token pool and receiver run. See
-			// preDispatchAbort.
+			// Skip only a Move abort the VM placed in the offramp package where
+			// the message did not execute. See preDispatchAbort.
 			if preDispatchAbort(userTxn.VmStatus, offRampAddress, moduleName) {
 				l.lggr.Debugw("Skipping non-receiver originated transaction", "transmitter", transmitter.String(),
 					"sequenceNumber", userTxn.SequenceNumber, "vmStatus", userTxn.VmStatus)
@@ -497,9 +496,12 @@ func (l *AptosLogPoller) getSourceChainConfig(ctx context.Context, sourceChainSe
 // open with "Execution failed in " and name no abort code.
 const moveAbortPrefix = "Move abort in "
 
-// preDispatchAbort reports whether vmStatus is a Move abort the VM placed in the
-// bound offramp at one of the four codes asserted before the token pool and the
-// receiver run. A pool or a receiver can raise any other abort there.
+// ocr3BaseModule is the module execute calls, in the offramp package, to verify
+// the transmission after the message runs.
+const ocr3BaseModule = "ocr3_base"
+
+// preDispatchAbort reports whether vmStatus is a Move abort the VM placed where
+// the message did not execute: the offramp at a pre-pool code, or ocr3_base.
 func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module string) bool {
 	rest, ok := strings.CutPrefix(vmStatus, moveAbortPrefix)
 	if !ok {
@@ -518,7 +520,15 @@ func preDispatchAbort(vmStatus string, offRamp aptos.AccountAddress, module stri
 	if err := address.ParseStringRelaxed(segments[0]); err != nil {
 		return false
 	}
-	if address != offRamp || segments[1] != module {
+	if address != offRamp {
+		return false
+	}
+	// execute runs ocr3_base::transmit after the message, so an abort there
+	// rolls the message back and the DON should retry, not record a failure.
+	if segments[1] == ocr3BaseModule {
+		return true
+	}
+	if segments[1] != module {
 		return false
 	}
 	code, ok := abortCode(codeText)

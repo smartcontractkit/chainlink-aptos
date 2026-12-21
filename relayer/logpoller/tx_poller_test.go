@@ -111,6 +111,16 @@ func TestPreDispatchAbort(t *testing.T) {
 			want:     false,
 		},
 		{
+			name:     "transmit phase abort in ocr3_base is pre-dispatch",
+			vmStatus: "Move abort in 0xa1::ocr3_base: E_UNAUTHORIZED_TRANSMITTER(0x5000b)",
+			want:     true,
+		},
+		{
+			name:     "abort in ocr3_base outside the offramp package is a failure",
+			vmStatus: "Move abort in 0xd4::ocr3_base: E_UNAUTHORIZED_TRANSMITTER(0x5000b)",
+			want:     false,
+		},
+		{
 			name:     "abort at the ccip package is a failure",
 			vmStatus: "Move abort in 0x2::ccip: E_INVALID_MESSAGE(0x1000c)",
 			want:     false,
