@@ -23,8 +23,10 @@ var (
 
 type StorageInterface interface {
 	IsRegistrationOpen(opts *bind.CallOpts) (bool, error)
+	IsMigratedToV3(opts *bind.CallOpts, callbackAddress aptos.AccountAddress) (bool, error)
 	ParseReportMetadata(opts *bind.CallOpts, metadata []byte) (ReportMetadata, error)
 
+	MigrateToV3(opts *bind.TransactOpts, callbackAddresses []aptos.AccountAddress) (*api.PendingTransaction, error)
 	MigrateToV2(opts *bind.TransactOpts, callbackAddresses []aptos.AccountAddress) (*api.PendingTransaction, error)
 
 	// Encoder returns the encoder implementation of this module.
@@ -33,15 +35,19 @@ type StorageInterface interface {
 
 type StorageEncoder interface {
 	IsRegistrationOpen() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	IsMigratedToV3(callbackAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ParseReportMetadata(metadata []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	MigrateToV3(callbackAddresses []aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	MigrateToV2(callbackAddresses []aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
-	SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	SetRegistrationOpen(Open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	IsRegisteredV1OrV2(callbackAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	EnsureDispatcherV3() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	Insert(receiver aptos.AccountAddress, callbackMetadata []byte, callbackData []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	StorageExists(objAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	StorageAddress() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"platform","module":"storage","name":"insert","parameters":[{"name":"receiver","type":"address"},{"name":"callback_metadata","type":"vector\u003cu8\u003e"},{"name":"callback_data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"storage","name":"migrate_to_v2","parameters":[{"name":"callback_addresses","type":"vector\u003caddress\u003e"}]},{"package":"platform","module":"storage","name":"set_registration_open","parameters":[{"name":"open","type":"bool"}]},{"package":"platform","module":"storage","name":"storage_address","parameters":null},{"package":"platform","module":"storage","name":"storage_exists","parameters":[{"name":"obj_address","type":"address"}]}]`
+const FunctionInfo = `[{"package":"platform","module":"storage","name":"ensure_dispatcher_v3","parameters":null},{"package":"platform","module":"storage","name":"insert","parameters":[{"name":"receiver","type":"address"},{"name":"callback_metadata","type":"vector\u003cu8\u003e"},{"name":"callback_data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"storage","name":"is_registered_v1_or_v2","parameters":[{"name":"callback_address","type":"address"}]},{"package":"platform","module":"storage","name":"migrate_to_v2","parameters":[{"name":"callback_addresses","type":"vector\u003caddress\u003e"}]},{"package":"platform","module":"storage","name":"migrate_to_v3","parameters":[{"name":"callback_addresses","type":"vector\u003caddress\u003e"}]},{"package":"platform","module":"storage","name":"set_registration_open","parameters":[{"name":"_open","type":"bool"}]},{"package":"platform","module":"storage","name":"storage_address","parameters":null},{"package":"platform","module":"storage","name":"storage_exists","parameters":[{"name":"obj_address","type":"address"}]}]`
 
 func NewStorage(address aptos.AccountAddress, client aptos.AptosRpcClient) StorageInterface {
 	contract := bind.NewBoundContract(address, "platform", "storage", client)
@@ -57,6 +63,7 @@ const (
 	E_INVALID_METADATA_LENGTH uint64 = 2
 	E_REGISTRATION_CLOSED     uint64 = 3
 	E_REGISTER_DEPRECATED     uint64 = 3
+	E_ALREADY_REGISTERED      uint64 = 4
 )
 
 // Structs
@@ -69,6 +76,9 @@ type Dispatcher struct {
 }
 
 type DispatcherV2 struct {
+}
+
+type DispatcherV3 struct {
 }
 
 type RegistrationConfig struct {
@@ -133,6 +143,27 @@ func (c StorageContract) IsRegistrationOpen(opts *bind.CallOpts) (bool, error) {
 	return r0, nil
 }
 
+func (c StorageContract) IsMigratedToV3(opts *bind.CallOpts, callbackAddress aptos.AccountAddress) (bool, error) {
+	module, function, typeTags, args, err := c.storageEncoder.IsMigratedToV3(callbackAddress)
+	if err != nil {
+		return *new(bool), err
+	}
+
+	callData, err := c.Call(opts, module, function, typeTags, args)
+	if err != nil {
+		return *new(bool), err
+	}
+
+	var (
+		r0 bool
+	)
+
+	if err := codec.DecodeAptosJsonArray(callData, &r0); err != nil {
+		return *new(bool), err
+	}
+	return r0, nil
+}
+
 func (c StorageContract) ParseReportMetadata(opts *bind.CallOpts, metadata []byte) (ReportMetadata, error) {
 	module, function, typeTags, args, err := c.storageEncoder.ParseReportMetadata(metadata)
 	if err != nil {
@@ -156,6 +187,15 @@ func (c StorageContract) ParseReportMetadata(opts *bind.CallOpts, metadata []byt
 
 // Entry Functions
 
+func (c StorageContract) MigrateToV3(opts *bind.TransactOpts, callbackAddresses []aptos.AccountAddress) (*api.PendingTransaction, error) {
+	module, function, typeTags, args, err := c.storageEncoder.MigrateToV3(callbackAddresses)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.BoundContract.Transact(opts, module, function, typeTags, args)
+}
+
 func (c StorageContract) MigrateToV2(opts *bind.TransactOpts, callbackAddresses []aptos.AccountAddress) (*api.PendingTransaction, error) {
 	module, function, typeTags, args, err := c.storageEncoder.MigrateToV2(callbackAddresses)
 	if err != nil {
@@ -174,11 +214,27 @@ func (c storageEncoder) IsRegistrationOpen() (bind.ModuleInformation, string, []
 	return c.BoundContract.Encode("is_registration_open", nil, []string{}, []any{})
 }
 
+func (c storageEncoder) IsMigratedToV3(callbackAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("is_migrated_to_v3", nil, []string{
+		"address",
+	}, []any{
+		callbackAddress,
+	})
+}
+
 func (c storageEncoder) ParseReportMetadata(metadata []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("parse_report_metadata", nil, []string{
 		"vector<u8>",
 	}, []any{
 		metadata,
+	})
+}
+
+func (c storageEncoder) MigrateToV3(callbackAddresses []aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("migrate_to_v3", nil, []string{
+		"vector<address>",
+	}, []any{
+		callbackAddresses,
 	})
 }
 
@@ -190,12 +246,24 @@ func (c storageEncoder) MigrateToV2(callbackAddresses []aptos.AccountAddress) (b
 	})
 }
 
-func (c storageEncoder) SetRegistrationOpen(open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+func (c storageEncoder) SetRegistrationOpen(Open bool) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("set_registration_open", nil, []string{
 		"bool",
 	}, []any{
-		open,
+		Open,
 	})
+}
+
+func (c storageEncoder) IsRegisteredV1OrV2(callbackAddress aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("is_registered_v1_or_v2", nil, []string{
+		"address",
+	}, []any{
+		callbackAddress,
+	})
+}
+
+func (c storageEncoder) EnsureDispatcherV3() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("ensure_dispatcher_v3", nil, []string{}, []any{})
 }
 
 func (c storageEncoder) Insert(receiver aptos.AccountAddress, callbackMetadata []byte, callbackData []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {

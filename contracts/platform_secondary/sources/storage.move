@@ -23,6 +23,7 @@ module platform_secondary::storage {
     const E_INVALID_METADATA_LENGTH: u64 = 2;
     const E_REGISTRATION_CLOSED: u64 = 3;
     const E_REGISTER_DEPRECATED: u64 = 3;
+    const E_ALREADY_REGISTERED: u64 = 4;
 
     struct Entry has key, store, drop {
         metadata: Object<Metadata>,
@@ -43,8 +44,13 @@ module platform_secondary::storage {
         address_to_typeinfo: SmartTable<address, TypeInfo>
     }
 
-    /// Retained for package layout compatibility. Registration is disabled and
-    /// `register` always aborts.
+    /// Per-key tables: a lookup costs the same regardless of how many receivers are registered.
+    struct DispatcherV3 has key {
+        dispatcher: Table<TypeInfo, Entry>,
+        address_to_typeinfo: Table<address, TypeInfo>
+    }
+
+    /// Unused. Retained for package layout compatibility.
     struct RegistrationConfig has key {
         open: bool
     }
@@ -62,24 +68,189 @@ module platform_secondary::storage {
         report_id: vector<u8>
     }
 
-    #[deprecated]
-    /// @deprecated: Registration is disabled; this function always aborts.
-    /// Kept only to preserve the package's public API.
     public fun register<T: drop>(
         account: &signer, callback: FunctionInfo, _proof: T
-    ) {
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        let account_address = signer::address_of(account);
+        assert!(
+            !is_registered_v1_or_v2(account_address),
+            error::already_exists(E_ALREADY_REGISTERED)
+        );
+
+        let typename = type_info::type_name<T>();
+        let constructor_ref =
+            object::create_named_object(&storage_signer(), *string::bytes(&typename));
+        let extend_ref = object::generate_extend_ref(&constructor_ref);
+        let metadata =
+            fungible_asset::add_fungibility(
+                &constructor_ref,
+                option::none(),
+                // this was `typename` but it fails due to ENAME_TOO_LONG
+                string::utf8(b"storage"),
+                string::utf8(b"dis"),
+                0,
+                string::utf8(b""),
+                string::utf8(b"")
+            );
+        dispatchable_fungible_asset::register_derive_supply_dispatch_function(
+            &constructor_ref, option::some(callback)
+        );
+
+        ensure_dispatcher_v3();
+        let dispatcher = borrow_global_mut<DispatcherV3>(storage_address());
+        table::add(
+            &mut dispatcher.dispatcher,
+            type_info::type_of<T>(),
+            Entry { metadata, extend_ref }
+        );
+        table::add(
+            &mut dispatcher.address_to_typeinfo,
+            account_address,
+            type_info::type_of<T>()
+        );
+    }
+
+    /// Stub retained for package API compatibility.
+    public(friend) fun set_registration_open(_open: bool) {
         abort error::not_implemented(E_REGISTER_DEPRECATED);
     }
 
-    /// Stub retained for package API compatibility; registration is disabled.
-    public(friend) fun set_registration_open(open: bool) {
-        abort error::not_implemented(E_REGISTER_DEPRECATED);
-    }
-
-    /// Stub retained for package API compatibility; registration is disabled.
     #[view]
     public fun is_registration_open(): bool {
-        false
+        true
+    }
+
+    /// Moves receivers from DispatcherV2 (or Dispatcher) to DispatcherV3. Permissionless: it only
+    /// relocates existing entries. Aborts if an address is not registered in V2 or V1.
+    public entry fun migrate_to_v3(
+        callback_addresses: vector<address>
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        ensure_dispatcher_v3();
+        let addr = storage_address();
+        let has_v2 = exists<DispatcherV2>(addr);
+
+        vector::for_each_ref(
+            &callback_addresses,
+            |callback_address| {
+                let callback_address = *callback_address;
+                let (type_info, entry) =
+                    if (has_v2
+                        && smart_table::contains(
+                            &borrow_global<DispatcherV2>(addr).address_to_typeinfo,
+                            callback_address
+                        )) {
+                        let dispatcher_v2 = borrow_global_mut<DispatcherV2>(addr);
+                        let type_info =
+                            smart_table::remove(
+                                &mut dispatcher_v2.address_to_typeinfo, callback_address
+                            );
+                        (
+                            type_info,
+                            smart_table::remove(&mut dispatcher_v2.dispatcher, type_info)
+                        )
+                    } else {
+                        let dispatcher = borrow_global_mut<Dispatcher>(addr);
+                        let type_info =
+                            table::remove(
+                                &mut dispatcher.address_to_typeinfo, callback_address
+                            );
+                        (type_info, table::remove(&mut dispatcher.dispatcher, type_info))
+                    };
+
+                let dispatcher_v3 = borrow_global_mut<DispatcherV3>(addr);
+                table::add(
+                    &mut dispatcher_v3.address_to_typeinfo,
+                    callback_address,
+                    type_info
+                );
+                table::add(&mut dispatcher_v3.dispatcher, type_info, entry);
+            }
+        );
+    }
+
+    #[view]
+    public fun is_migrated_to_v3(callback_address: address): bool acquires DispatcherV3 {
+        let addr = storage_address();
+        exists<DispatcherV3>(addr)
+            && table::contains(
+                &borrow_global<DispatcherV3>(addr).address_to_typeinfo,
+                callback_address
+            )
+    }
+
+    fun is_registered_v1_or_v2(callback_address: address): bool acquires Dispatcher, DispatcherV2 {
+        let addr = storage_address();
+        if (exists<DispatcherV2>(addr)
+            && smart_table::contains(
+                &borrow_global<DispatcherV2>(addr).address_to_typeinfo,
+                callback_address
+            )) {
+            return true
+        };
+        table::contains(
+            &borrow_global<Dispatcher>(addr).address_to_typeinfo,
+            callback_address
+        )
+    }
+
+    fun ensure_dispatcher_v3() acquires Dispatcher {
+        if (!exists<DispatcherV3>(storage_address())) {
+            move_to(
+                &storage_signer(),
+                DispatcherV3 {
+                    dispatcher: table::new(),
+                    address_to_typeinfo: table::new()
+                }
+            );
+        };
+    }
+
+    /// Looks up the receiver's entry in V3, then V2, then V1.
+    inline fun borrow_entry_by_address(receiver: address): &Entry {
+        let addr = storage_address();
+        if (exists<DispatcherV3>(addr)
+            && table::contains(
+                &borrow_global<DispatcherV3>(addr).address_to_typeinfo, receiver
+            )) {
+            let dispatcher = borrow_global<DispatcherV3>(addr);
+            let typeinfo = *table::borrow(&dispatcher.address_to_typeinfo, receiver);
+            table::borrow(&dispatcher.dispatcher, typeinfo)
+        } else if (exists<DispatcherV2>(addr)
+            && smart_table::contains(
+                &borrow_global<DispatcherV2>(addr).address_to_typeinfo, receiver
+            )) {
+            let dispatcher = borrow_global<DispatcherV2>(addr);
+            let typeinfo = *smart_table::borrow(
+                &dispatcher.address_to_typeinfo, receiver
+            );
+            smart_table::borrow(&dispatcher.dispatcher, typeinfo)
+        } else {
+            let dispatcher = borrow_global<Dispatcher>(addr);
+            assert!(
+                table::contains(&dispatcher.address_to_typeinfo, receiver),
+                E_UNKNOWN_RECEIVER
+            );
+            let typeinfo = *table::borrow(&dispatcher.address_to_typeinfo, receiver);
+            table::borrow(&dispatcher.dispatcher, typeinfo)
+        }
+    }
+
+    /// Looks up the entry for callback type `typeinfo` in V3, then V2, then V1.
+    inline fun borrow_entry_by_type(typeinfo: TypeInfo): &Entry {
+        let addr = storage_address();
+        if (exists<DispatcherV3>(addr)
+            && table::contains(&borrow_global<DispatcherV3>(addr).dispatcher, typeinfo)) {
+            table::borrow(&borrow_global<DispatcherV3>(addr).dispatcher, typeinfo)
+        } else if (exists<DispatcherV2>(addr)
+            && smart_table::contains(
+                &borrow_global<DispatcherV2>(addr).dispatcher, typeinfo
+            )) {
+            smart_table::borrow(
+                &borrow_global<DispatcherV2>(addr).dispatcher, typeinfo
+            )
+        } else {
+            table::borrow(&borrow_global<Dispatcher>(addr).dispatcher, typeinfo)
+        }
     }
 
     public entry fun migrate_to_v2(
@@ -124,33 +295,9 @@ module platform_secondary::storage {
     /// engine -> storage and then engine -> callback -> storage
     public(friend) fun insert(
         receiver: address, callback_metadata: vector<u8>, callback_data: vector<u8>
-    ): Object<Metadata> acquires Dispatcher, DispatcherV2 {
-        // TODO: delete this clause after migration completes
-        if (!exists<DispatcherV2>(storage_address())) {
-            let dispatcher = borrow_global<Dispatcher>(storage_address());
-            let typeinfo = *table::borrow(&dispatcher.address_to_typeinfo, receiver);
-            assert!(
-                table::contains(&dispatcher.dispatcher, typeinfo),
-                E_UNKNOWN_RECEIVER
-            );
-            let Entry { metadata: asset_metadata, extend_ref } =
-                table::borrow(&dispatcher.dispatcher, typeinfo);
-            let obj_signer = object::generate_signer_for_extending(extend_ref);
-            move_to(
-                &obj_signer,
-                Storage { data: callback_data, metadata: callback_metadata }
-            );
-            return *asset_metadata
-        };
-
-        let dispatcher = borrow_global<DispatcherV2>(storage_address());
-        let typeinfo = *smart_table::borrow(&dispatcher.address_to_typeinfo, receiver);
-        assert!(
-            smart_table::contains(&dispatcher.dispatcher, typeinfo),
-            E_UNKNOWN_RECEIVER
-        );
+    ): Object<Metadata> acquires Dispatcher, DispatcherV2, DispatcherV3 {
         let Entry { metadata: asset_metadata, extend_ref } =
-            smart_table::borrow(&dispatcher.dispatcher, typeinfo);
+            borrow_entry_by_address(receiver);
         let obj_signer = object::generate_signer_for_extending(extend_ref);
         move_to(&obj_signer, Storage { data: callback_data, metadata: callback_metadata });
         *asset_metadata
@@ -164,21 +311,9 @@ module platform_secondary::storage {
     /// cyclical dependency.
     public fun retrieve<T: drop>(
         _proof: T
-    ): (vector<u8>, vector<u8>) acquires Dispatcher, DispatcherV2, Storage {
-        // TODO: delete this clause after migration completes
-        if (!exists<DispatcherV2>(storage_address())) {
-            let dispatcher = borrow_global<Dispatcher>(storage_address());
-            let typeinfo = type_info::type_of<T>();
-            let Entry { metadata: _, extend_ref } =
-                table::borrow(&dispatcher.dispatcher, typeinfo);
-            let obj_address = object::address_from_extend_ref(extend_ref);
-            let data = move_from<Storage>(obj_address);
-            return (data.metadata, data.data)
-        };
-        let dispatcher = borrow_global<DispatcherV2>(storage_address());
-        let typeinfo = type_info::type_of<T>();
+    ): (vector<u8>, vector<u8>) acquires Dispatcher, DispatcherV2, DispatcherV3, Storage {
         let Entry { metadata: _, extend_ref } =
-            smart_table::borrow(&dispatcher.dispatcher, typeinfo);
+            borrow_entry_by_type(type_info::type_of<T>());
         let obj_address = object::address_from_extend_ref(extend_ref);
         let data = move_from<Storage>(obj_address);
         (data.metadata, data.data)
@@ -227,9 +362,9 @@ module platform_secondary::storage {
 
         move_to(
             &object_signer,
-            DispatcherV2 {
-                dispatcher: smart_table::new(),
-                address_to_typeinfo: smart_table::new()
+            DispatcherV3 {
+                dispatcher: table::new(),
+                address_to_typeinfo: table::new()
             }
         );
     }
@@ -313,9 +448,19 @@ module platform_secondary::storage {
     }
 
     #[test_only]
-    public fun register_for_test<T: drop>(
+    fun register_v2_for_test<T: drop>(
         account: &signer, callback: FunctionInfo, _proof: T
     ) acquires Dispatcher, DispatcherV2 {
+        if (!exists<DispatcherV2>(storage_address())) {
+            move_to(
+                &storage_signer(),
+                DispatcherV2 {
+                    dispatcher: smart_table::new(),
+                    address_to_typeinfo: smart_table::new()
+                }
+            );
+        };
+
         let typename = type_info::type_name<T>();
         let constructor_ref =
             object::create_named_object(&storage_signer(), *string::bytes(&typename));
@@ -410,14 +555,132 @@ module platform_secondary::storage {
         )
     }
 
-    #[test(publisher = @platform_secondary)]
-    #[expected_failure(abort_code = 0xC0003, location = Self)]
-    fun test_register_disabled(publisher: &signer) {
-        register(publisher, test_callback_info(publisher), TestProof {});
+    #[test_only]
+    fun assert_round_trip<T: drop>(
+        receiver: address, proof: T
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3, Storage {
+        let callback_metadata = vector[1, 2, 3, 4];
+        let callback_data = vector[5, 6, 7, 8, 9];
+        insert(receiver, callback_metadata, callback_data);
+        let (received_metadata, received_data) = retrieve<T>(proof);
+        assert!(received_metadata == callback_metadata, 1);
+        assert!(received_data == callback_data, 2);
+    }
+
+    #[test_only]
+    fun create_receiver(publisher: &signer, seed: vector<u8>): signer {
+        let (receiver, _) =
+            aptos_framework::account::create_resource_account(publisher, seed);
+        receiver
     }
 
     #[test(publisher = @platform_secondary)]
-    fun test_v2_migration(publisher: &signer) acquires Dispatcher, DispatcherV2, Storage {
+    fun test_register_v3(publisher: &signer) acquires Dispatcher, DispatcherV2, DispatcherV3, Storage {
+        init_module_for_testing(publisher);
+        assert!(is_registration_open(), 1);
+
+        register(publisher, test_callback_info(publisher), TestProof {});
+
+        assert!(is_migrated_to_v3(@platform_secondary), 2);
+        assert!(!exists<DispatcherV2>(storage_address()), 3);
+        assert_round_trip(@platform_secondary, TestProof {});
+    }
+
+    #[test(publisher = @platform_secondary)]
+    #[expected_failure(abort_code = 0x80004, location = Self)]
+    fun test_register_v2_receiver_again(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        init_module_for_testing(publisher);
+        let callback = test_callback_info(publisher);
+        register_v2_for_test(publisher, callback, TestProof {});
+
+        register(publisher, callback, TestProof2 {});
+    }
+
+    #[test(publisher = @platform_secondary)]
+    fun test_v3_migration(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3, Storage {
+        init_module_deprecated(publisher);
+        let callback = test_callback_info(publisher);
+
+        let v1_receiver = create_receiver(publisher, b"V1");
+        let v2_receiver = create_receiver(publisher, b"V2");
+        let v3_receiver = create_receiver(publisher, b"V3");
+        let v1_addr = signer::address_of(&v1_receiver);
+        let v2_addr = signer::address_of(&v2_receiver);
+        let v3_addr = signer::address_of(&v3_receiver);
+
+        register_deprecated(publisher, callback, TestProof {});
+        register_deprecated(&v1_receiver, callback, TestProof2 {});
+        migrate_to_v2(vector[@platform_secondary]);
+        register_v2_for_test(&v2_receiver, callback, TestProof3 {});
+        register(&v3_receiver, callback, TestProof4 {});
+
+        // mixed state: @platform_secondary and v2_addr in V2, v1_addr in V1, v3_addr in V3
+        assert!(!is_migrated_to_v3(@platform_secondary), 1);
+        assert!(!is_migrated_to_v3(v1_addr), 2);
+        assert!(!is_migrated_to_v3(v2_addr), 3);
+        assert!(is_migrated_to_v3(v3_addr), 4);
+        assert_round_trip(@platform_secondary, TestProof {});
+        assert_round_trip(v1_addr, TestProof2 {});
+        assert_round_trip(v2_addr, TestProof3 {});
+        assert_round_trip(v3_addr, TestProof4 {});
+
+        migrate_to_v3(vector[@platform_secondary, v1_addr]);
+        migrate_to_v3(vector[v2_addr]);
+
+        assert!(is_migrated_to_v3(@platform_secondary), 5);
+        assert!(is_migrated_to_v3(v1_addr), 6);
+        assert!(is_migrated_to_v3(v2_addr), 7);
+
+        let dispatcher_v2 = borrow_global<DispatcherV2>(storage_address());
+        assert!(smart_table::length(&dispatcher_v2.dispatcher) == 0, 8);
+        assert!(smart_table::length(&dispatcher_v2.address_to_typeinfo) == 0, 9);
+        let dispatcher = borrow_global<Dispatcher>(storage_address());
+        assert!(!table::contains(&dispatcher.address_to_typeinfo, v1_addr), 10);
+        assert!(
+            !table::contains(&dispatcher.dispatcher, type_info::type_of<TestProof2>()),
+            11
+        );
+
+        assert_round_trip(@platform_secondary, TestProof {});
+        assert_round_trip(v1_addr, TestProof2 {});
+        assert_round_trip(v2_addr, TestProof3 {});
+        assert_round_trip(v3_addr, TestProof4 {});
+    }
+
+    #[test(publisher = @platform_secondary)]
+    #[expected_failure]
+    fun test_migrate_to_v3_unknown_receiver(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        init_module_for_testing(publisher);
+        migrate_to_v3(vector[@0xBEEF]);
+    }
+
+    #[test(publisher = @platform_secondary)]
+    #[expected_failure]
+    fun test_migrate_to_v3_twice(publisher: &signer) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        init_module_for_testing(publisher);
+        register(publisher, test_callback_info(publisher), TestProof {});
+        migrate_to_v3(vector[@platform_secondary]);
+    }
+
+    #[test(publisher = @platform_secondary)]
+    #[expected_failure(abort_code = E_UNKNOWN_RECEIVER, location = Self)]
+    fun test_insert_unknown_receiver(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3 {
+        init_module_for_testing(publisher);
+        insert(@0xBEEF, vector[], vector[]);
+    }
+
+    #[test(publisher = @platform_secondary)]
+    fun test_v2_migration(
+        publisher: &signer
+    ) acquires Dispatcher, DispatcherV2, DispatcherV3, Storage {
         init_module_deprecated(publisher);
 
         let test_callback =
@@ -539,7 +802,7 @@ module platform_secondary::storage {
         // test the upgraded register function
         {
             let derived_addr = signer::address_of(&derived_publisher3);
-            register_for_test(&derived_publisher3, test_callback, TestProof4 {});
+            register_v2_for_test(&derived_publisher3, test_callback, TestProof4 {});
 
             let dispatcher = borrow_global<Dispatcher>(storage_address());
             assert!(

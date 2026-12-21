@@ -643,37 +643,6 @@ module data_feeds::registry {
     }
 
     #[test_only]
-    fun init_module_for_test(publisher: &signer) {
-        assert!(signer::address_of(publisher) == @data_feeds, 1);
-
-        let constructor_ref = object::create_named_object(publisher, APP_OBJECT_SEED);
-
-        let extend_ref = object::generate_extend_ref(&constructor_ref);
-        let transfer_ref = object::generate_transfer_ref(&constructor_ref);
-        let object_signer = object::generate_signer(&constructor_ref);
-
-        // register to receive platform::forwarder reports
-        let cb =
-            aptos_framework::function_info::new_function_info(
-                publisher, string::utf8(b"registry"), string::utf8(b"on_report")
-            );
-        platform::storage::register_for_test(publisher, cb, new_proof());
-
-        move_to(
-            &object_signer,
-            Registry {
-                owner_address: @owner,
-                pending_owner_address: @0x0,
-                extend_ref,
-                transfer_ref,
-                feeds: simple_map::new(),
-                allowed_workflow_names: vector[],
-                allowed_workflow_owners: vector[]
-            }
-        );
-    }
-
-    #[test_only]
     fun set_up_test(publisher: &signer, platform: &signer) {
         use aptos_framework::account::{Self};
         account::create_account_for_test(signer::address_of(publisher));
@@ -681,7 +650,7 @@ module data_feeds::registry {
         platform::forwarder::init_module_for_testing(platform);
         platform::storage::init_module_for_testing(platform);
 
-        init_module_for_test(publisher);
+        init_module(publisher);
     }
 
     #[test_only]
