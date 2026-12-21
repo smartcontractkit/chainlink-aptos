@@ -37,7 +37,7 @@ const (
 //  1. a forwarder with open registration (DispatcherV2) and a receiver registered into it;
 //  2. the register-freeze upgrade, and the code object registered with MCMS;
 //  3. the deployer upgrades it to the current code, whose mcms_migration reuses that registration;
-//  4. the receiver moves to DispatcherV3 and reports record their transaction's sequence number;
+//  4. the receiver moves to DispatcherV3 and keeps getting reports;
 //  5. state and code object are handed to MCMS, which configures and upgrades the forwarder.
 func Test_ForwarderMCMSMigration(t *testing.T) {
 	lggr := logger.Test(t)
@@ -105,10 +105,9 @@ func Test_ForwarderMCMSMigration(t *testing.T) {
 		open, err := fwd.Storage().IsRegistrationOpen(nil)
 		require.NoError(t, err)
 		require.True(t, open)
-		reports.recordsSequenceNumber = true
 	})
 
-	// ===== 4. DispatcherV3 and transmission sequence numbers =====
+	// ===== 4. DispatcherV3 =====
 	t.Run("a V2 receiver still gets reports before migrating", func(t *testing.T) {
 		migrated, err := fwd.Storage().IsMigratedToV3(nil, receiver)
 		require.NoError(t, err)
@@ -124,12 +123,6 @@ func Test_ForwarderMCMSMigration(t *testing.T) {
 		reports.deliver(configVersion)
 
 		require.Error(t, d.send(fwd.Storage().MigrateToV3(d.opts(), []aptos.AccountAddress{receiver})), "an already migrated receiver cannot be migrated again")
-	})
-
-	t.Run("reports from before the upgrade have no recorded sequence number", func(t *testing.T) {
-		seq, err := fwd.Forwarder().GetTransmissionSequenceNumber(nil, receiver, reports.executionID(1), reportID)
-		require.NoError(t, err)
-		require.Nil(t, seq)
 	})
 
 	// ===== 5. Hand state and code object to MCMS =====
@@ -201,8 +194,6 @@ type reportSender struct {
 	receiver aptos.AccountAddress
 	oracles  oracleSet
 	sent     uint64
-	// recordsSequenceNumber is set once the forwarder runs code with get_transmission_sequence_number.
-	recordsSequenceNumber bool
 }
 
 func (r *reportSender) executionID(n uint64) []byte {
@@ -211,9 +202,7 @@ func (r *reportSender) executionID(n uint64) []byte {
 	return id
 }
 
-// deliver sends report number sent+1 for the given config version and checks the receiver got it,
-// and, once the forwarder records it, that the report's transaction can be found from the
-// transmitter and the recorded sequence number.
+// deliver sends report number sent+1 for the given config version and checks the receiver got it.
 func (r *reportSender) deliver(version uint32) {
 	t := r.t
 	t.Helper()
@@ -229,21 +218,6 @@ func (r *reportSender) deliver(version uint32) {
 	r.d.view(t, r.receiver, "receiver", "get_received", &count, &lastData)
 	require.Equal(t, r.sent, count)
 	require.Equal(t, data, lastData)
-
-	if !r.recordsSequenceNumber {
-		return
-	}
-	transmitter, err := r.fwd.Forwarder().GetTransmitter(nil, r.receiver, executionID, reportID)
-	require.NoError(t, err)
-	require.NotNil(t, transmitter)
-	seq, err := r.fwd.Forwarder().GetTransmissionSequenceNumber(nil, r.receiver, executionID, reportID)
-	require.NoError(t, err)
-	require.NotNil(t, seq, "the forwarder recorded the report's sequence number")
-	limit := uint64(1)
-	txs, err := r.d.client.AccountTransactions(*transmitter, seq, &limit)
-	require.NoError(t, err)
-	require.Len(t, txs, 1)
-	require.Equal(t, tx.Hash, txs[0].Hash())
 }
 
 // buildRawReport builds report_context (96 bytes) || report, where report is
