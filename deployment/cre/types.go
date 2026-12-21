@@ -1,14 +1,17 @@
 // Package cre contains changesets that govern the Aptos CRE forwarders (platform = zone-a,
-// platform_secondary = zone-b) through a dedicated MCMS and the forwarder_mcms_adapter package.
+// platform_secondary = zone-b) through a dedicated MCMS. Each forwarder package includes
+// mcms_migration, which registers forwarder::mcms_entrypoint with MCMS when the package is
+// published or upgraded; MCMS then acts on the forwarder as its registered MCMS owner account
+// (mcms_registry::get_registered_owner_address(forwarder)).
 //
 // Lifecycle:
 //  1. DeployCREMCMS: deploy and configure an MCMS; its proposal makes MCMS own itself.
-//  2. DeployForwarderAdapter: publish the adapter through that MCMS (proposal).
-//  3. TransferForwarderOwnership: current owner proposes the adapter's MCMS owner account.
-//     Direct mode for deployer-owned forwarders; native-multisig owners use their own tooling.
-//  4. AcceptForwarderOwnership: MCMS accepts through the adapter (proposal).
+//  2. DeployForwarders (new) or UpgradeForwarder (existing): forwarder code with the entrypoint.
+//  3. TransferForwarderOwnership: the deployer proposes each forwarder's MCMS owner account.
+//     Native-multisig owners use their own tooling.
+//  4. AcceptForwarderOwnership: MCMS accepts through the entrypoint (proposal).
 //  5. SetForwarderConfig / ClearForwarderConfig: direct while the deployer owns a forwarder,
-//     MCMS proposal once the adapter's owner account does.
+//     MCMS proposal once its MCMS owner account does.
 //
 // Forwarders are resolved from the datastore by zone (type AptosForwarder, qualifier = zone).
 package cre
@@ -30,16 +33,12 @@ import (
 const (
 	// AptosForwarderType is the datastore type of an existing CRE forwarder package, qualified by zone.
 	AptosForwarderType cldf.ContractType = "AptosForwarder"
-	// AptosForwarderMcmsAdapterType is the adapter package (its code object address).
-	AptosForwarderMcmsAdapterType cldf.ContractType = "AptosForwarderMcmsAdapter"
-	// AptosForwarderMcmsAdapterOwnerType is the adapter's MCMS owner account: the address MCMS
-	// signs as through the adapter, i.e. the owner both forwarders must be handed to.
-	AptosForwarderMcmsAdapterOwnerType cldf.ContractType = "AptosForwarderMcmsAdapterOwner"
-
-	// DefaultQualifier selects the CRE MCMS and adapter instance when none is given.
+	// DefaultQualifier selects the CRE MCMS instance when none is given.
 	DefaultQualifier = "CLLCRE"
 	// forwarderModule is the module both forwarder packages expose.
 	forwarderModule = "forwarder"
+	// mcmsMigrationModule registers forwarder::mcms_entrypoint when its package is published or upgraded.
+	mcmsMigrationModule = "mcms_migration"
 	// maxOracles mirrors forwarder::MAX_ORACLES.
 	maxOracles = 31
 )
@@ -61,7 +60,7 @@ const (
 	ZoneB Zone = "zone-b"
 )
 
-// AllZones lists the zones in adapter order (primary, secondary).
+// AllZones lists the zones (primary, secondary).
 var AllZones = []Zone{ZoneA, ZoneB}
 
 func (z Zone) Validate() error {
@@ -155,34 +154,22 @@ type DeployCREMCMSConfig struct {
 	// MCMS is the signer configuration for each role plus the timelock min delay.
 	MCMS cldfproposalutils.MCMSWithTimelockConfig `json:"mcms" yaml:"mcms"`
 	// TimelockConfig shapes the follow-up proposal (MCMS accepts ownership of itself and sets
-	// the min delay). That proposal must execute before the adapter can be published.
-	TimelockConfig cldfproposalutils.TimelockConfig `json:"timelockConfig" yaml:"timelockConfig"`
-}
-
-// DeployForwarderAdapterConfig configures DeployForwarderAdapter.
-type DeployForwarderAdapterConfig struct {
-	ChainSelector uint64 `json:"chainSelector" yaml:"chainSelector"`
-	// Qualifier selects the MCMS and is the qualifier of the adapter refs written. Defaults to
-	// DefaultQualifier.
-	Qualifier string `json:"qualifier,omitempty" yaml:"qualifier,omitempty"`
-	// Seed for mcms_deployer's code object. Each seed can be used once; defaults to a
-	// timestamped seed.
-	Seed           string                           `json:"seed,omitempty" yaml:"seed,omitempty"`
+	// the min delay). That proposal must execute before forwarders can be deployed or upgraded.
 	TimelockConfig cldfproposalutils.TimelockConfig `json:"timelockConfig" yaml:"timelockConfig"`
 }
 
 // TransferForwarderOwnershipConfig configures TransferForwarderOwnership.
 type TransferForwarderOwnershipConfig struct {
 	ChainSelector uint64 `json:"chainSelector" yaml:"chainSelector"`
-	// Qualifier selects the MCMS and adapter. Defaults to DefaultQualifier.
+	// Qualifier selects the MCMS. Defaults to DefaultQualifier.
 	Qualifier string `json:"qualifier,omitempty" yaml:"qualifier,omitempty"`
 	// Zones to transfer. Defaults to both.
 	Zones []Zone `json:"zones,omitempty" yaml:"zones,omitempty"`
-	// To is the proposed new owner. Defaults to the adapter's MCMS owner account in direct
+	// To is the proposed new owner. Defaults to each forwarder's MCMS owner account in direct
 	// mode; required in MCMS mode (handing a forwarder back out of MCMS).
 	To string `json:"to,omitempty" yaml:"to,omitempty"`
-	// MCMS, when set, builds a proposal through the adapter (the forwarder must be owned by
-	// the adapter's MCMS owner account). When nil the deployer key sends directly (the
+	// MCMS, when set, builds a proposal through the forwarders' MCMS entrypoint (each forwarder
+	// must be owned by its MCMS owner account). When nil the deployer key sends directly (the
 	// forwarder must be owned by the deployer).
 	MCMS *cldfproposalutils.TimelockConfig `json:"mcms,omitempty" yaml:"mcms,omitempty"`
 }
@@ -193,7 +180,7 @@ type AcceptForwarderOwnershipConfig struct {
 	Qualifier     string `json:"qualifier,omitempty" yaml:"qualifier,omitempty"`
 	// Zones to accept. Defaults to both.
 	Zones []Zone `json:"zones,omitempty" yaml:"zones,omitempty"`
-	// MCMS, when set, accepts as the adapter's MCMS owner account via a proposal. When nil the
+	// MCMS, when set, accepts as each forwarder's MCMS owner account via a proposal. When nil the
 	// deployer accepts directly.
 	MCMS *cldfproposalutils.TimelockConfig `json:"mcms,omitempty" yaml:"mcms,omitempty"`
 }

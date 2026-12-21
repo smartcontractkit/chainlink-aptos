@@ -26,11 +26,15 @@ type DeployForwardersConfig struct {
 	// Owner is the forwarders' initial owner. Defaults to the deployer, which can then configure
 	// them directly and hand them to MCMS with TransferForwarderOwnership.
 	Owner string `json:"owner,omitempty" yaml:"owner,omitempty"`
+	// Qualifier selects the CRE MCMS the forwarders register their MCMS entrypoint with on publish.
+	// Defaults to DefaultQualifier.
+	Qualifier string `json:"qualifier,omitempty" yaml:"qualifier,omitempty"`
 }
 
 // DeployForwarders deploys the CRE forwarder packages with the deployer key, each to a new
 // object, and records them as AptosForwarder refs qualified by zone: the refs every other
-// changeset in this package resolves forwarders by.
+// changeset in this package resolves forwarders by. Publishing runs mcms_migration, which registers
+// each forwarder's MCMS entrypoint, so the CRE MCMS must be deployed first.
 type DeployForwarders struct{}
 
 func (DeployForwarders) VerifyPreconditions(env cldf.Environment, cfg DeployForwardersConfig) error {
@@ -41,6 +45,7 @@ func (DeployForwarders) VerifyPreconditions(env cldf.Environment, cfg DeployForw
 type deployForwardersPlan struct {
 	zones []Zone
 	owner aptos.AccountAddress
+	mcms  aptos.AccountAddress
 }
 
 func planDeployForwarders(env cldf.Environment, cfg DeployForwardersConfig) (deployForwardersPlan, error) {
@@ -53,6 +58,9 @@ func planDeployForwarders(env cldf.Environment, cfg DeployForwardersConfig) (dep
 		return deployForwardersPlan{}, err
 	}
 	plan := deployForwardersPlan{zones: zones}
+	if plan.mcms, err = mcmsAddress(env, cfg.ChainSelector, qualifierOrDefault(cfg.Qualifier)); err != nil {
+		return deployForwardersPlan{}, err
+	}
 	if cfg.Owner != "" {
 		if err := plan.owner.ParseStringRelaxed(cfg.Owner); err != nil {
 			return deployForwardersPlan{}, fmt.Errorf("invalid owner %q: %w", cfg.Owner, err)
@@ -91,9 +99,9 @@ func (DeployForwarders) Apply(env cldf.Environment, cfg DeployForwardersConfig) 
 			tx   *api.PendingTransaction
 		)
 		if zone == ZoneB {
-			addr, tx, _, err = platform_secondary.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner)
+			addr, tx, _, err = platform_secondary.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
 		} else {
-			addr, tx, _, err = platform.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner)
+			addr, tx, _, err = platform.DeployToObject(chain.DeployerSigner, chain.Client, plan.owner, plan.mcms)
 		}
 		if err := confirm(chain, tx, err, fmt.Sprintf("deploy %s forwarder (%s)", zone, zone.onChainPackageName())); err != nil {
 			return cldf.ChangesetOutput{}, err

@@ -9,8 +9,6 @@ import (
 
 	cldf_aptos "github.com/smartcontractkit/chainlink-deployments-framework/chain/aptos"
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
-
-	adapterbind "github.com/smartcontractkit/chainlink-aptos/bindings/forwarder_mcms_adapter"
 )
 
 var (
@@ -22,17 +20,22 @@ var (
 // the forwarder's two-step ownership transfer).
 //
 //   - Direct (MCMS unset): the deployer, which must own the forwarders, proposes To, by default
-//     the adapter's MCMS owner account. This is the staging handover to MCMS. Forwarders owned by
-//     a native multisig are handed over with that multisig's own tooling instead.
-//   - MCMS: the adapter's MCMS owner account, which must own the forwarders, proposes To (required)
-//     through an MCMS proposal. This hands forwarders back out of MCMS.
+//     each forwarder's MCMS owner account. This is the handover to MCMS. Forwarders owned by a
+//     native multisig are handed over with that multisig's own tooling instead.
+//   - MCMS: each forwarder's MCMS owner account, which must own it, proposes To (required)
+//     through the forwarder's MCMS entrypoint. This hands forwarders back out of MCMS.
 type TransferForwarderOwnership struct{}
 
+type ownershipTarget struct {
+	fwd forwarder
+	// to is the proposed owner (transfer) or the account that accepts (accept).
+	to aptos.AccountAddress
+}
+
 type transferPlan struct {
-	chain cldf_aptos.Chain
-	fwds  []forwarder
-	to    aptos.AccountAddress
-	gov   governance // MCMS mode only
+	chain   cldf_aptos.Chain
+	targets []ownershipTarget
+	gov     governance // MCMS mode, or direct mode with To defaulted
 }
 
 func planTransfer(env cldf.Environment, cfg TransferForwarderOwnershipConfig) (transferPlan, error) {
@@ -44,58 +47,65 @@ func planTransfer(env cldf.Environment, cfg TransferForwarderOwnershipConfig) (t
 	if err != nil {
 		return transferPlan{}, err
 	}
-	qualifier := qualifierOrDefault(cfg.Qualifier)
 	plan := transferPlan{chain: chain}
 
+	var to aptos.AccountAddress
 	if cfg.To != "" {
-		if err := plan.to.ParseStringRelaxed(cfg.To); err != nil {
+		if err := to.ParseStringRelaxed(cfg.To); err != nil {
 			return transferPlan{}, fmt.Errorf("invalid To address %q: %w", cfg.To, err)
 		}
+	} else if cfg.MCMS != nil {
+		return transferPlan{}, errors.New("To is required in MCMS mode (the owner to hand the forwarders to)")
 	}
-
-	var current aptos.AccountAddress
-	var currentDesc string
-	if cfg.MCMS != nil {
-		plan.gov, err = loadGovernance(env, chain, qualifier)
-		if err != nil {
+	if cfg.MCMS != nil || cfg.To == "" {
+		if plan.gov, err = loadGovernance(env, chain, qualifierOrDefault(cfg.Qualifier)); err != nil {
 			return transferPlan{}, err
 		}
-		if cfg.To == "" {
-			return transferPlan{}, errors.New("To is required in MCMS mode (the owner to hand the forwarders to)")
-		}
-		current, currentDesc = plan.gov.adapter.owner, "the adapter's MCMS owner account"
-	} else {
-		current, err = deployerAddress(chain)
-		if err != nil {
+	}
+	var deployer aptos.AccountAddress
+	if cfg.MCMS == nil {
+		if deployer, err = deployerAddress(chain); err != nil {
 			return transferPlan{}, err
 		}
-		currentDesc = "the deployer"
-		if cfg.To == "" {
-			adapter, err := loadAdapter(env, chain, qualifier)
-			if err != nil {
-				return transferPlan{}, fmt.Errorf("To defaults to the adapter's MCMS owner account, but the adapter could not be loaded: %w", err)
-			}
-			plan.to = adapter.owner
-		}
-	}
-	if plan.to == current {
-		return transferPlan{}, fmt.Errorf("forwarders would be transferred to their current owner %s", current.StringLong())
 	}
 
 	var errs []error
 	for _, zone := range zones {
-		fwd, err := loadForwarder(env, chain, zone)
+		target, err := planZoneTransfer(env, chain, cfg, plan.gov, deployer, zone, to)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if err := fwd.requireOwner(current, currentDesc); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		plan.fwds = append(plan.fwds, fwd)
+		plan.targets = append(plan.targets, target)
 	}
 	return plan, errors.Join(errs...)
+}
+
+func planZoneTransfer(env cldf.Environment, chain cldf_aptos.Chain, cfg TransferForwarderOwnershipConfig, gov governance, deployer aptos.AccountAddress, zone Zone, to aptos.AccountAddress) (ownershipTarget, error) {
+	fwd, err := loadForwarder(env, chain, zone)
+	if err != nil {
+		return ownershipTarget{}, err
+	}
+	current, currentDesc := deployer, "the deployer"
+	if cfg.MCMS != nil || cfg.To == "" {
+		mcmsOwner, err := gov.forwarderOwner(chain.Client, fwd)
+		if err != nil {
+			return ownershipTarget{}, err
+		}
+		if cfg.MCMS != nil {
+			current, currentDesc = mcmsOwner, "its MCMS owner account"
+		}
+		if cfg.To == "" {
+			to = mcmsOwner
+		}
+	}
+	if to == current {
+		return ownershipTarget{}, fmt.Errorf("%s forwarder %s would be transferred to its current owner %s", zone, fwd.address.StringLong(), current.StringLong())
+	}
+	if err := fwd.requireOwner(current, currentDesc); err != nil {
+		return ownershipTarget{}, err
+	}
+	return ownershipTarget{fwd: fwd, to: to}, nil
 }
 
 func (TransferForwarderOwnership) VerifyPreconditions(env cldf.Environment, cfg TransferForwarderOwnershipConfig) error {
@@ -110,40 +120,39 @@ func (TransferForwarderOwnership) Apply(env cldf.Environment, cfg TransferForwar
 	}
 
 	if cfg.MCMS == nil {
-		for _, fwd := range plan.fwds {
-			tx, err := fwd.contract.TransferOwnership(deployerOpts(plan.chain), plan.to)
-			if err := confirm(plan.chain, tx, err, fmt.Sprintf("transfer ownership of %s forwarder %s", fwd.zone, fwd.address.StringLong())); err != nil {
+		for _, t := range plan.targets {
+			tx, err := t.fwd.contract.TransferOwnership(deployerOpts(plan.chain), t.to)
+			if err := confirm(plan.chain, tx, err, fmt.Sprintf("transfer ownership of %s forwarder %s", t.fwd.zone, t.fwd.address.StringLong())); err != nil {
 				return cldf.ChangesetOutput{}, err
 			}
-			env.Logger.Infow("Proposed new forwarder owner; it must accept_ownership", "zone", fwd.zone, "forwarder", fwd.address.StringLong(), "to", plan.to.StringLong())
+			env.Logger.Infow("Proposed new forwarder owner; it must accept_ownership", "zone", t.fwd.zone, "forwarder", t.fwd.address.StringLong(), "to", t.to.StringLong())
 		}
 		return cldf.ChangesetOutput{}, nil
 	}
 
-	enc := adapterbind.NewEncoder(plan.gov.adapter.address)
-	var txs []mcmstypes.Transaction
-	for _, fwd := range plan.fwds {
-		tx, err := adapterTx(enc.TransferOwnership(fwd.address, plan.to))
+	txs := make([]mcmstypes.Transaction, 0, len(plan.targets))
+	for _, t := range plan.targets {
+		tx, err := forwarderTx(t.fwd.encoder.TransferOwnership(t.to))
 		if err != nil {
 			return cldf.ChangesetOutput{}, err
 		}
 		txs = append(txs, tx)
 	}
 	return proposalOutput(env, cfg.ChainSelector, plan.gov.mcms, singleBatch(cfg.ChainSelector, txs),
-		fmt.Sprintf("Transfer CRE forwarder ownership to %s", plan.to.StringLong()), *cfg.MCMS)
+		fmt.Sprintf("Transfer CRE forwarder ownership to %s", cfg.To), *cfg.MCMS)
 }
 
 // AcceptForwarderOwnership completes a pending ownership transfer of the selected forwarders.
 //
-//   - MCMS: accepts as the adapter's MCMS owner account through an MCMS proposal (the handover to
-//     MCMS). Each forwarder's pending owner must be that account.
+//   - MCMS: accepts as each forwarder's MCMS owner account through its MCMS entrypoint (the
+//     handover to MCMS). Each forwarder's pending owner must be that account.
 //   - Direct (MCMS unset): the deployer accepts (e.g. after MCMS handed a forwarder back).
 type AcceptForwarderOwnership struct{}
 
 type acceptPlan struct {
-	chain cldf_aptos.Chain
-	fwds  []forwarder
-	gov   governance // MCMS mode only
+	chain   cldf_aptos.Chain
+	targets []ownershipTarget
+	gov     governance // MCMS mode only
 }
 
 func planAccept(env cldf.Environment, cfg AcceptForwarderOwnershipConfig) (acceptPlan, error) {
@@ -157,20 +166,13 @@ func planAccept(env cldf.Environment, cfg AcceptForwarderOwnershipConfig) (accep
 	}
 	plan := acceptPlan{chain: chain}
 
-	var acceptor aptos.AccountAddress
-	var acceptorDesc string
+	var deployer aptos.AccountAddress
 	if cfg.MCMS != nil {
-		plan.gov, err = loadGovernance(env, chain, qualifierOrDefault(cfg.Qualifier))
-		if err != nil {
+		if plan.gov, err = loadGovernance(env, chain, qualifierOrDefault(cfg.Qualifier)); err != nil {
 			return acceptPlan{}, err
 		}
-		acceptor, acceptorDesc = plan.gov.adapter.owner, "the adapter's MCMS owner account"
-	} else {
-		acceptor, err = deployerAddress(chain)
-		if err != nil {
-			return acceptPlan{}, err
-		}
-		acceptorDesc = "the deployer"
+	} else if deployer, err = deployerAddress(chain); err != nil {
+		return acceptPlan{}, err
 	}
 
 	var errs []error
@@ -179,6 +181,14 @@ func planAccept(env cldf.Environment, cfg AcceptForwarderOwnershipConfig) (accep
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		acceptor, acceptorDesc := deployer, "the deployer"
+		if cfg.MCMS != nil {
+			if acceptor, err = plan.gov.forwarderOwner(chain.Client, fwd); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			acceptorDesc = "its MCMS owner account"
 		}
 		pending, err := fwd.pendingOwner(chain.Client)
 		if err != nil {
@@ -190,7 +200,7 @@ func planAccept(env cldf.Environment, cfg AcceptForwarderOwnershipConfig) (accep
 				zone, fwd.address.StringLong(), pending.StringLong(), acceptorDesc, acceptor.StringLong()))
 			continue
 		}
-		plan.fwds = append(plan.fwds, fwd)
+		plan.targets = append(plan.targets, ownershipTarget{fwd: fwd, to: acceptor})
 	}
 	return plan, errors.Join(errs...)
 }
@@ -207,25 +217,25 @@ func (AcceptForwarderOwnership) Apply(env cldf.Environment, cfg AcceptForwarderO
 	}
 
 	if cfg.MCMS == nil {
-		for _, fwd := range plan.fwds {
-			tx, err := fwd.contract.AcceptOwnership(deployerOpts(plan.chain))
-			if err := confirm(plan.chain, tx, err, fmt.Sprintf("accept ownership of %s forwarder %s", fwd.zone, fwd.address.StringLong())); err != nil {
+		for _, t := range plan.targets {
+			tx, err := t.fwd.contract.AcceptOwnership(deployerOpts(plan.chain))
+			if err := confirm(plan.chain, tx, err, fmt.Sprintf("accept ownership of %s forwarder %s", t.fwd.zone, t.fwd.address.StringLong())); err != nil {
 				return cldf.ChangesetOutput{}, err
 			}
-			env.Logger.Infow("Accepted forwarder ownership", "zone", fwd.zone, "forwarder", fwd.address.StringLong())
+			env.Logger.Infow("Accepted forwarder ownership", "zone", t.fwd.zone, "forwarder", t.fwd.address.StringLong())
 		}
 		return cldf.ChangesetOutput{}, nil
 	}
 
-	enc := adapterbind.NewEncoder(plan.gov.adapter.address)
-	var txs []mcmstypes.Transaction
-	for _, fwd := range plan.fwds {
-		tx, err := adapterTx(enc.AcceptOwnership(fwd.address))
+	txs := make([]mcmstypes.Transaction, 0, len(plan.targets))
+	for _, t := range plan.targets {
+		tx, err := forwarderTx(t.fwd.encoder.AcceptOwnership())
 		if err != nil {
 			return cldf.ChangesetOutput{}, err
 		}
 		txs = append(txs, tx)
+		env.Logger.Infow("MCMS accepts forwarder ownership", "zone", t.fwd.zone, "forwarder", t.fwd.address.StringLong(), "mcmsOwner", t.to.StringLong())
 	}
 	return proposalOutput(env, cfg.ChainSelector, plan.gov.mcms, singleBatch(cfg.ChainSelector, txs),
-		"MCMS accepts ownership of the CRE forwarders through the adapter", *cfg.MCMS)
+		"MCMS accepts ownership of the CRE forwarders", *cfg.MCMS)
 }
