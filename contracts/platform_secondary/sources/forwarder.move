@@ -1,6 +1,7 @@
 module platform_secondary::forwarder {
     use aptos_framework::object::{Self, ExtendRef, TransferRef};
     use aptos_std::smart_table::{SmartTable, Self};
+    use aptos_framework::transaction_context;
 
     use std::error;
     use std::event;
@@ -46,6 +47,12 @@ module platform_secondary::forwarder {
         // (don_id, config_version) => config
         configs: SmartTable<ConfigId, Config>,
         reports: SmartTable<vector<u8>, address>
+    }
+
+    /// Stored at the state object address. transmission_id => hash of the delivering transaction.
+    /// Reports delivered before this was introduced have no entry.
+    struct TransmissionTxHashes has key {
+        hashes: SmartTable<vector<u8>, vector<u8>>
     }
 
     struct Config has key, store, drop, copy {
@@ -223,7 +230,7 @@ module platform_secondary::forwarder {
         receiver: address,
         raw_report: vector<u8>,
         signatures: vector<vector<u8>>
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         let signatures = vector::map(
             signatures, |signature| signature_from_bytes(signature)
         );
@@ -251,7 +258,7 @@ module platform_secondary::forwarder {
         receiver: address,
         raw_report: vector<u8>,
         signatures: vector<Signature>
-    ): (vector<u8>, vector<u8>) acquires State {
+    ): (vector<u8>, vector<u8>) acquires State, TransmissionTxHashes {
         let state = borrow_global_mut<State>(get_state_addr());
 
         // report_context = vector::slice(&raw_report, 0, 96);
@@ -322,6 +329,7 @@ module platform_secondary::forwarder {
             transmission_id,
             signer::address_of(transmitter)
         );
+        record_transmission_tx_hash(&state.extend_ref, transmission_id);
 
         event::emit(ReportProcessed { receiver, workflow_execution_id, report_id });
 
@@ -336,6 +344,39 @@ module platform_secondary::forwarder {
         let transmission_id = transmission_id(receiver, workflow_execution_id, report_id);
 
         return smart_table::contains(&state.reports, transmission_id)
+    }
+
+    fun record_transmission_tx_hash(
+        state_extend_ref: &ExtendRef, transmission_id: vector<u8>
+    ) acquires TransmissionTxHashes {
+        let state_addr = get_state_addr();
+        if (!exists<TransmissionTxHashes>(state_addr)) {
+            move_to(
+                &object::generate_signer_for_extending(state_extend_ref),
+                TransmissionTxHashes { hashes: smart_table::new() }
+            );
+        };
+        smart_table::add(
+            &mut borrow_global_mut<TransmissionTxHashes>(state_addr).hashes,
+            transmission_id,
+            transaction_context::get_transaction_hash()
+        );
+    }
+
+    #[view]
+    public fun get_transmission_tx_hash(
+        receiver: address, workflow_execution_id: vector<u8>, report_id: u16
+    ): Option<vector<u8>> acquires TransmissionTxHashes {
+        let state_addr = get_state_addr();
+        if (!exists<TransmissionTxHashes>(state_addr)) {
+            return option::none()
+        };
+        let hashes = &borrow_global<TransmissionTxHashes>(state_addr).hashes;
+        let transmission_id = transmission_id(receiver, workflow_execution_id, report_id);
+        if (!smart_table::contains(hashes, transmission_id)) {
+            return option::none()
+        };
+        option::some(*smart_table::borrow(hashes, transmission_id))
     }
 
     #[view]
@@ -523,7 +564,7 @@ module platform_secondary::forwarder {
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
     public entry fun test_happy_path(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -561,13 +602,23 @@ module platform_secondary::forwarder {
         );
         let transmitter = get_transmitter(receiver, execution_id, report_id);
         assert!(*option::borrow(&transmitter) == signer::address_of(owner_secondary), 3);
+
+        let tx_hash = get_transmission_tx_hash(receiver, execution_id, report_id);
+        assert!(
+            *option::borrow(&tx_hash) == transaction_context::get_transaction_hash(),
+            4
+        );
+        assert!(
+            option::is_none(&get_transmission_tx_hash(receiver, execution_id, 2)),
+            5
+        );
     }
 
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_incorrect_don(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -600,7 +651,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_inexistent_config_version(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -633,7 +684,7 @@ module platform_secondary::forwarder {
     #[expected_failure]
     fun test_report_malformed(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -660,7 +711,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65540, location = platform_secondary::forwarder)]
     fun test_report_too_few_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -687,7 +738,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65540, location = platform_secondary::forwarder)]
     fun test_report_too_many_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -714,7 +765,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65541, location = platform_secondary::forwarder)]
     fun test_report_invalid_signature(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -761,7 +812,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65538, location = platform_secondary::forwarder)]
     fun test_report_invalid_signer(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -808,7 +859,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 65539, location = platform_secondary::forwarder)]
     fun test_report_duplicate_signatures(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -856,7 +907,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 6, location = platform_secondary::forwarder)]
     fun test_report_already_processed(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -893,7 +944,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 16, location = platform_secondary::forwarder)]
     fun test_report_invalid_version(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -934,7 +985,7 @@ module platform_secondary::forwarder {
     #[expected_failure(abort_code = 15, location = platform_secondary::forwarder)]
     fun test_report_after_clear_config(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config = generate_oracle_set();
@@ -961,7 +1012,7 @@ module platform_secondary::forwarder {
     #[test(owner_secondary = @owner_secondary, publisher = @platform_secondary)]
     fun test_report_config_version_lifecycle(
         owner_secondary: &signer, publisher: &signer
-    ) acquires State {
+    ) acquires State, TransmissionTxHashes {
         set_up_test(owner_secondary, publisher);
 
         let config_v1 = generate_oracle_set();

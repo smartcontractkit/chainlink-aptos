@@ -23,6 +23,7 @@ var (
 
 type ForwarderInterface interface {
 	GetTransmissionState(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bool, error)
+	GetTransmissionTxHash(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*[]byte, error)
 	GetTransmitter(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*aptos.AccountAddress, error)
 	GetOwner(opts *bind.CallOpts) (aptos.AccountAddress, error)
 	GetConfig(opts *bind.CallOpts, donId uint32, configVersion uint32) (Config, error)
@@ -40,6 +41,7 @@ type ForwarderInterface interface {
 
 type ForwarderEncoder interface {
 	GetTransmissionState(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	GetTransmissionTxHash(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetTransmitter(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetOwner() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetConfig(donId uint32, configVersion uint32) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
@@ -100,6 +102,9 @@ type ConfigId struct {
 type State struct {
 	OwnerAddress        aptos.AccountAddress `move:"address"`
 	PendingOwnerAddress aptos.AccountAddress `move:"address"`
+}
+
+type TransmissionTxHashes struct {
 }
 
 type Config struct {
@@ -171,6 +176,27 @@ func (c ForwarderContract) GetTransmissionState(opts *bind.CallOpts, receiver ap
 		return *new(bool), err
 	}
 	return r0, nil
+}
+
+func (c ForwarderContract) GetTransmissionTxHash(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*[]byte, error) {
+	module, function, typeTags, args, err := c.forwarderEncoder.GetTransmissionTxHash(receiver, workflowExecutionId, reportId)
+	if err != nil {
+		return *new(*[]byte), err
+	}
+
+	callData, err := c.Call(opts, module, function, typeTags, args)
+	if err != nil {
+		return *new(*[]byte), err
+	}
+
+	var (
+		r0 bind.StdOption[[]byte]
+	)
+
+	if err := codec.DecodeAptosJsonArray(callData, &r0); err != nil {
+		return *new(*[]byte), err
+	}
+	return r0.Value(), nil
 }
 
 func (c ForwarderContract) GetTransmitter(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*aptos.AccountAddress, error) {
@@ -299,6 +325,18 @@ type forwarderEncoder struct {
 
 func (c forwarderEncoder) GetTransmissionState(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("get_transmission_state", nil, []string{
+		"address",
+		"vector<u8>",
+		"u16",
+	}, []any{
+		receiver,
+		workflowExecutionId,
+		reportId,
+	})
+}
+
+func (c forwarderEncoder) GetTransmissionTxHash(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("get_transmission_tx_hash", nil, []string{
 		"address",
 		"vector<u8>",
 		"u16",

@@ -945,52 +945,6 @@ module data_feeds::registry {
     }
 
     #[test_only]
-    fun init_module_for_test(publisher: &signer) {
-        assert!(signer::address_of(publisher) == @data_feeds, ENOT_OWNER);
-
-        let constructor_ref = object::create_named_object(publisher, APP_OBJECT_SEED);
-
-        let extend_ref = object::generate_extend_ref(&constructor_ref);
-        let transfer_ref = object::generate_transfer_ref(&constructor_ref);
-        let object_signer = object::generate_signer(&constructor_ref);
-
-        // callback for on_report function
-        let cb =
-            aptos_framework::function_info::new_function_info(
-                publisher, string::utf8(b"registry"), string::utf8(b"on_report")
-            );
-        // register to receive platform::forwarder reports
-        platform::storage::register_for_test(publisher, cb, new_proof());
-
-        // callback for on_report_secondary function
-        let cb_secondary =
-            aptos_framework::function_info::new_function_info(
-                publisher,
-                string::utf8(b"registry"),
-                string::utf8(b"on_report_secondary")
-            );
-        // register to receive platform_secondary::forwarder reports
-        platform_secondary::storage::register_for_test(
-            publisher, cb_secondary, new_proof_secondary()
-        );
-
-        move_to(
-            &object_signer,
-            Registry {
-                owner_address: @owner,
-                pending_owner_address: @0x0,
-                extend_ref,
-                transfer_ref,
-                feeds: simple_map::new(),
-                allowed_workflow_names: vector[],
-                allowed_workflow_owners: vector[]
-            }
-        );
-
-        move_to(&object_signer, RegistryMigrationStatus { callback_registered: true });
-    }
-
-    #[test_only]
     fun set_up_test(
         publisher: &signer, platform: &signer, platform_secondary: &signer
     ) {
@@ -1003,7 +957,7 @@ module data_feeds::registry {
         platform_secondary::forwarder::init_module_for_testing(platform_secondary);
         platform_secondary::storage::init_module_for_testing(platform_secondary);
 
-        init_module_for_test(publisher);
+        init_module(publisher);
     }
 
     #[test_only]
