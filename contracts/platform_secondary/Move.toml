@@ -7,6 +7,7 @@ authors = []
 platform_secondary = "_"
 owner_secondary = "_"
 mcms = "_"
+# Required by the MCMS dependency; 0x0 keeps its resource-account init path disabled.
 mcms_owner = "0x0"
 
 [dev-addresses]
