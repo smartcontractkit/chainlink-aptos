@@ -346,19 +346,35 @@ module platform::forwarder {
         return smart_table::contains(&state.reports, transmission_id)
     }
 
+    // Private helper, called from validate_and_process_report right after the report is marked
+    // delivered in state.reports. Saves "which transaction delivered this report".
     fun record_transmission_tx_hash(
         state_extend_ref: &ExtendRef, transmission_id: vector<u8>
     ) acquires TransmissionTxHashes {
+        // Address of the forwarder State object: sha3(@platform || "FORWARDER" || 0xFE).
+        // TransmissionTxHashes lives there, next to State.
         let state_addr = get_state_addr();
+        // On a forwarder upgraded from an older version, init_module doesn't run again, so the
+        // table doesn't exist until the first report after the upgrade.
         if (!exists<TransmissionTxHashes>(state_addr)) {
+            // Store a new resource at the State object's address (requires its signer).
             move_to(
+                // The State object's signer, created from its ExtendRef.
                 &object::generate_signer_for_extending(state_extend_ref),
+                // Empty transmission_id -> tx hash table.
                 TransmissionTxHashes { hashes: smart_table::new() }
             );
         };
+        // Insert transmission_id -> tx hash. smart_table::add aborts on a duplicate key, but a
+        // duplicate can't reach this point: the E_ALREADY_PROCESSED check earlier in
+        // validate_and_process_report rejects replays first.
         smart_table::add(
+            // Mutable borrow of the table inside the resource.
             &mut borrow_global_mut<TransmissionTxHashes>(state_addr).hashes,
+            // Key: same ID as state.reports.
             transmission_id,
+            // Value: the 32-byte hash of the transaction currently executing, i.e. the `report`
+            // transaction. It's the same hash you'd see in the explorer.
             transaction_context::get_transaction_hash()
         );
     }
