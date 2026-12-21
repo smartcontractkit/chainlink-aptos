@@ -31,6 +31,12 @@ export PLATFORM_OWNER_ADDRESS="<owner-from-above>"
 export PLATFORM_SECONDARY_OWNER_ADDRESS="<owner-from-above>"
 ```
 
+`MCMS_ADDRESS` is any `ChainlinkManyChainMultisig` package deployed on the network, for example the CRE MCMS. The platform package depends on MCMS, and publishing requires every dependency to exist on chain. It does not govern this receiver.
+
+```sh
+export MCMS_ADDRESS="<mcms-address>"
+```
+
 ## Deploy (Object Address)
 
 Uses `deploy-object` to publish to a new object address rather than under your EOA.
@@ -41,7 +47,7 @@ cd contracts/cre-receiver
 aptos move deploy-object \
   --profile "$APTOS_PROFILE" \
   --address-name cre_canary_receiver \
-  --named-addresses platform="$PLATFORM_ADDRESS",owner="$PLATFORM_OWNER_ADDRESS",platform_secondary="$PLATFORM_SECONDARY_ADDRESS",owner_secondary="$PLATFORM_SECONDARY_OWNER_ADDRESS"
+  --named-addresses platform="$PLATFORM_ADDRESS",owner="$PLATFORM_OWNER_ADDRESS",platform_secondary="$PLATFORM_SECONDARY_ADDRESS",owner_secondary="$PLATFORM_SECONDARY_OWNER_ADDRESS",mcms="$MCMS_ADDRESS"
 ```
 
 ## Verify
@@ -74,7 +80,7 @@ export APTOS_PROFILE="default"
 aptos move deploy-object \
   --profile "$APTOS_PROFILE" \
   --address-name cre_canary_receiver \
-  --named-addresses platform="$PLATFORM_ADDRESS",owner="$PLATFORM_OWNER_ADDRESS",platform_secondary="$PLATFORM_SECONDARY_ADDRESS",owner_secondary="$PLATFORM_SECONDARY_OWNER_ADDRESS"
+  --named-addresses platform="$PLATFORM_ADDRESS",owner="$PLATFORM_OWNER_ADDRESS",platform_secondary="$PLATFORM_SECONDARY_ADDRESS",owner_secondary="$PLATFORM_SECONDARY_OWNER_ADDRESS",mcms="$MCMS_ADDRESS"
 ```
 
 > Move.toml must use `ChainlinkPlatformSecondary` for the secondary dependency.

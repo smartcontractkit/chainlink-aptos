@@ -43,8 +43,8 @@ func Test_ForwarderMCMSMigration(t *testing.T) {
 	lggr := logger.Test(t)
 	ctx := t.Context()
 
-	// CI runs this after the CCIP smoke test in the same job, and that test's localnet container
-	// still holds the default host ports 8080/8081. Use our own host ports and clean up after.
+	// Use our own host ports so this localnet doesn't collide with one from another test in the
+	// same CI job, and remove the container afterwards.
 	b, err := blockchain.NewBlockchainNetwork(&blockchain.Input{
 		Type:        blockchain.TypeAptos,
 		CustomPorts: []string{"18080:" + blockchain.DefaultAptosAPIPort, "18081:" + blockchain.DefaultAptosFaucetPort},
