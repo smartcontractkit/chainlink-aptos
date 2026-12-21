@@ -20,8 +20,8 @@ var _ cldf.ChangeSetV2[DeployCREMCMSConfig] = DeployCREMCMS{}
 
 // DeployCREMCMS deploys and configures a dedicated MCMS for the CRE forwarders, makes it propose
 // ownership to itself, and returns the proposal that completes it (MCMS accepts ownership of
-// itself and sets the timelock min delay). That proposal must execute before
-// DeployForwarderAdapter, because mcms_deployer only publishes for a self-owned MCMS.
+// itself and sets the timelock min delay). That proposal must execute before forwarders are
+// deployed or upgraded with the mcms_migration module, or upgraded through mcms_deployer.
 //
 // It reuses the CCIP MCMS operations. The deploy operation takes no input, so it runs with an
 // idempotency key per (qualifier, chain): otherwise the operations framework could replay a
@@ -112,7 +112,7 @@ func (DeployCREMCMS) Apply(env cldf.Environment, cfg DeployCREMCMSConfig) (cldf.
 	if err := shared.RecordAddress(nil, ds, cfg.ChainSelector, mcmsAddr.StringLong(), cldf.NewTypeAndVersion(AptosMCMSType, Version1_0_0), qualifier); err != nil {
 		return cldf.ChangesetOutput{}, fmt.Errorf("record MCMS %s: %w", mcmsAddr.StringLong(), err)
 	}
-	env.Logger.Infow("Deployed CRE MCMS; execute its proposal (accept ownership + min delay) before publishing the adapter",
+	env.Logger.Infow("Deployed CRE MCMS; execute its proposal (accept ownership + min delay) before deploying or upgrading forwarders",
 		"chainSelector", cfg.ChainSelector, "mcms", mcmsAddr.StringLong(), "qualifier", qualifier)
 
 	out, err := proposalOutput(env, cfg.ChainSelector, mcmsAddr,

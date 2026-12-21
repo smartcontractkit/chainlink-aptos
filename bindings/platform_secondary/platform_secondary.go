@@ -43,10 +43,13 @@ var FunctionInfo = bind.MustParseFunctionInfo(
 	module_storage.FunctionInfo,
 )
 
-func Compile(ownerAddress aptos.AccountAddress) (compile.CompiledPackage, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner_secondary": ownerAddress,
-	}
+func Compile(
+	address aptos.AccountAddress,
+	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+) (compile.CompiledPackage, error) {
+	namedAddresses := platformSecondaryNamedAddresses(ownerAddress, mcmsAddress)
+	namedAddresses["platform_secondary"] = address
 	// Compile using CLI
 	return compile.CompilePackage(contracts.PlatformSecondary, namedAddresses)
 }
@@ -65,13 +68,22 @@ func DeployToObject(
 	auth aptos.TransactionSigner,
 	client aptos.AptosRpcClient,
 	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
 ) (aptos.AccountAddress, *api.PendingTransaction, PlatformSecondary, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner_secondary": ownerAddress,
-	}
+	namedAddresses := platformSecondaryNamedAddresses(ownerAddress, mcmsAddress)
 	address, tx, err := bind.DeployPackageToObject(auth, client, contracts.PlatformSecondary, namedAddresses)
 	if err != nil {
 		return aptos.AccountAddress{}, nil, nil, err
 	}
 	return address, tx, Bind(address, client), nil
+}
+
+func platformSecondaryNamedAddresses(
+	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+) map[string]aptos.AccountAddress {
+	return map[string]aptos.AccountAddress{
+		"owner_secondary": ownerAddress,
+		"mcms":            mcmsAddress,
+	}
 }
