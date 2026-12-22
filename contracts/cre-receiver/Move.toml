@@ -10,6 +10,11 @@ owner = "_"
 platform_secondary = "_"
 owner_secondary = "_"
 
+# Unused by this package; assigned only because the platform dependency graph
+# requires every named address to be resolved.
+mcms = "0x0"
+mcms_owner = "0x0"
+mcms_register_entrypoints = "0x0"
 [dependencies]
 AptosFramework = { git = "https://github.com/aptos-labs/aptos-core.git", rev = "16beac69835f3a71564c96164a606a23f259099a", subdir = "aptos-move/framework/aptos-framework" }
 ChainlinkPlatform = { local = "../platform" }
