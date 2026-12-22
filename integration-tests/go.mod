@@ -1,6 +1,6 @@
 module github.com/smartcontractkit/chainlink-aptos/integration-tests
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0
@@ -13,7 +13,7 @@ require (
 	github.com/smartcontractkit/chainlink-ccip v0.1.1-solana.0.20260923215558-f1ad2f9da0c7
 	github.com/smartcontractkit/chainlink-ccip/chains/evm v0.0.0-20261006134909-78952e954465
 	github.com/smartcontractkit/chainlink-ccip/deployment v0.0.0-20261006134909-78952e954465
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506
+	github.com/smartcontractkit/chainlink-common v0.12.2
 	github.com/smartcontractkit/chainlink-deployments-framework v0.126.0
 	github.com/smartcontractkit/chainlink-evm v0.3.4-0.20261022195454-600e2b321c7a
 	github.com/smartcontractkit/chainlink-evm/gethwrappers v0.0.0-20260915165527-3701875605f4
@@ -93,7 +93,7 @@ require (
 	github.com/btcsuite/btcutil v1.0.3-0.20201208143702-a53e38424cce // indirect
 	github.com/buger/jsonparser v1.2.0 // indirect
 	github.com/buraksezer/consistent v0.10.0 // indirect
-	github.com/bytecodealliance/wasmtime-go/v50 v50.0.0 // indirect
+	github.com/bytecodealliance/wasmtime-go/v51 v51.0.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
 	github.com/bytedance/sonic/loader v0.5.0 // indirect

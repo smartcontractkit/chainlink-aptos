@@ -1,6 +1,6 @@
 module on_chain_data
 
-go 1.25.7
+go 1.27.5
 
 require (
 	github.com/montanaflynn/stats v0.7.1

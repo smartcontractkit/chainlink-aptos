@@ -262,8 +262,8 @@ github.com/buger/jsonparser v1.2.0 h1:4EFcvK1kD4jyj6YqNK6skK6w+y7FHHBR+XBCtxwu/6
 github.com/buger/jsonparser v1.2.0/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/buraksezer/consistent v0.10.0 h1:hqBgz1PvNLC5rkWcEBVAL9dFMBWz6I0VgUCW25rrZlU=
 github.com/buraksezer/consistent v0.10.0/go.mod h1:6BrVajWq7wbKZlTOUPs/XVfR8c0maujuPowduSpZqmw=
-github.com/bytecodealliance/wasmtime-go/v50 v50.0.0 h1:oC7otiLbHEIDiL+7otXozGw+hnwD4WihronoKYU3drM=
-github.com/bytecodealliance/wasmtime-go/v50 v50.0.0/go.mod h1:xWTHNOKHkN8YVWrTRZpmb1eUOkWPMEXTaVtm3AOEWWE=
+github.com/bytecodealliance/wasmtime-go/v51 v51.0.0 h1:Sg6AZ6Q83fq58wA/WaolAs1vfsBndkw9Eakc7UJStiM=
+github.com/bytecodealliance/wasmtime-go/v51 v51.0.0/go.mod h1:xHcdCkGW9/2b2qtBQr7CPyH7HOKvn5Sczk77snW0A80=
 github.com/bytedance/gopkg v0.1.3 h1:TPBSwH8RsouGCBcMBktLt1AymVo2TVsBVCY4b6TnZ/M=
 github.com/bytedance/gopkg v0.1.3/go.mod h1:576VvJ+eJgyCzdjS+c4+77QF3p7ubbtiKARP3TxducM=
 github.com/bytedance/sonic v1.15.0 h1:/PXeWFaR5ElNcVE84U0dOHjiMHQOwNIx3K4ymzh/uSE=
@@ -1360,8 +1360,8 @@ github.com/smartcontractkit/chainlink-ccip/deployment v0.0.0-20261006134909-7895
 github.com/smartcontractkit/chainlink-ccip/deployment v0.0.0-20261006134909-78952e954465/go.mod h1:ZJD13Ue6O9ldCtyAmcTR8smouPt/bS2RV1Gq4r+wA9U=
 github.com/smartcontractkit/chainlink-ccv v0.15.1-0.20261020204039-1a47492cdb37 h1:eZj3cJUTFmbpuRMsUwAM99QYPRiD4udbfcuRLWZ2WWg=
 github.com/smartcontractkit/chainlink-ccv v0.15.1-0.20261020204039-1a47492cdb37/go.mod h1:A107VkPT8sqCjZJ/2GULxEQOaky70t5tkcE7hK9NDpI=
-github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506 h1:dvTyvxLcOfjS70UFm7/5Oe+iTOcDcExp5iMYSZVMo+U=
-github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506/go.mod h1:Gv+qglZ5Kxtf4pvpYIx/FBbntZDuvxVH0a6zFNuG+e8=
+github.com/smartcontractkit/chainlink-common v0.12.2 h1:GD5oEafVfcC6Ik98PMGt95ixuyzGhIGYHKrgxZvYd9E=
+github.com/smartcontractkit/chainlink-common v0.12.2/go.mod h1:03V+MQ868Dox23p3631ibX6weL1QiJCgKpruRU8QVrU=
 github.com/smartcontractkit/chainlink-common/keystore v1.3.1-0.20261006175240-29594528f464 h1:yIuBLR5GmB5MQe9+Pm7jLH4O+9766nEEeywbz0+crjc=
 github.com/smartcontractkit/chainlink-common/keystore v1.3.1-0.20261006175240-29594528f464/go.mod h1:r8u2d+ZpMweYchIytSRmkRFR+aKQ5c7/HoNv2hzuoTY=
 github.com/smartcontractkit/chainlink-common/pkg/chipingress v0.0.11-0.20261119075727-f272852ab605 h1:8NbHKcKLqMf6EgVJz8Tejf/qbLFtlIopnEdKnrR2U2s=

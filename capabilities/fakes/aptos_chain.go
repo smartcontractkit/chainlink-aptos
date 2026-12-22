@@ -91,11 +91,9 @@ func NewFakeAptosChain(
 		dryRunWrites:     dryRunWrites,
 		lggr:             lggr,
 	}
-	fc.Service, fc.eng = services.Config{
-		Name:  fmt.Sprintf("FakeAptosChain.%d", chainSelector),
-		Start: fc.start,
-		Close: fc.close,
-	}.NewServiceEngine(lggr)
+	fc.Service, fc.eng = services.NewEngine(fmt.Sprintf("FakeAptosChain.%d", chainSelector), lggr)
+	fc.eng.OnStart(fc.start)
+	fc.eng.OnClose(fc.close)
 	return fc, nil
 }
 

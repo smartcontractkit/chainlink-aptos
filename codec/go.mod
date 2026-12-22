@@ -1,12 +1,12 @@
 module github.com/smartcontractkit/chainlink-aptos/codec
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/aptos-labs/aptos-go-sdk v1.13.0
 	github.com/ethereum/go-ethereum v1.17.4
 	github.com/go-viper/mapstructure/v2 v2.5.0
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506
+	github.com/smartcontractkit/chainlink-common v0.12.2
 	github.com/stretchr/testify v1.12.1
 )
 

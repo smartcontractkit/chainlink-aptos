@@ -1,6 +1,6 @@
 module github.com/smartcontractkit/chainlink-aptos
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/aptos-labs/aptos-go-sdk v1.14.0
@@ -17,7 +17,7 @@ require (
 	github.com/shopspring/decimal v1.4.0
 	github.com/smacker/go-tree-sitter v0.0.0-20240827094217-dd81d9e9be82
 	github.com/smartcontractkit/chainlink-aptos/codec v0.0.0-20260707222328-5036bbcb7832
-	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207130604-4e0263244506
+	github.com/smartcontractkit/chainlink-common v0.12.2
 	github.com/smartcontractkit/chainlink-common/pkg/monitoring v0.0.0-20261207130604-4e0263244506
 	github.com/smartcontractkit/chainlink-framework/chains v0.0.0-20261207130616-9e98eb7c9d7d
 	github.com/smartcontractkit/chainlink-framework/metrics v0.0.0-20261207130616-9e98eb7c9d7d
