@@ -1,6 +1,8 @@
 package platform_secondary
 
 import (
+	"errors"
+
 	"github.com/aptos-labs/aptos-go-sdk"
 	"github.com/aptos-labs/aptos-go-sdk/api"
 
@@ -43,14 +45,30 @@ var FunctionInfo = bind.MustParseFunctionInfo(
 	module_storage.FunctionInfo,
 )
 
-func Compile(ownerAddress aptos.AccountAddress) (compile.CompiledPackage, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner_secondary": ownerAddress,
-	}
+func CompileWithMCMS(
+	address aptos.AccountAddress,
+	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+) (compile.CompiledPackage, error) {
+	namedAddresses := platformSecondaryNamedAddresses(ownerAddress, mcmsAddress)
+	namedAddresses["platform_secondary"] = address
 	// Compile using CLI
 	return compile.CompilePackage(contracts.PlatformSecondary, namedAddresses)
 }
 
+// ErrMCMSRequired is returned by Compile and DeployToObject: the package registers its MCMS
+// entrypoint when published, so it can only be built against a deployed MCMS.
+var ErrMCMSRequired = errors.New("platform_secondary requires an MCMS address: use CompileWithMCMS or DeployToObjectWithMCMS")
+
+// Deprecated: use CompileWithMCMS.
+func Compile(address aptos.AccountAddress, ownerAddress aptos.AccountAddress) (compile.CompiledPackage, error) {
+	return compile.CompiledPackage{}, ErrMCMSRequired
+}
+
+// Deprecated: use DeployToObjectWithMCMS.
+func DeployToObject(auth aptos.TransactionSigner, client aptos.AptosRpcClient, ownerAddress aptos.AccountAddress) (aptos.AccountAddress, *api.PendingTransaction, PlatformSecondary, error) {
+	return aptos.AccountAddress{}, nil, nil, ErrMCMSRequired
+}
 func Bind(address aptos.AccountAddress, client aptos.AptosRpcClient) PlatformSecondary {
 	return PlatformSecondaryContract{
 		address:   address,
@@ -59,19 +77,28 @@ func Bind(address aptos.AccountAddress, client aptos.AptosRpcClient) PlatformSec
 	}
 }
 
-// DeployToObject deploys the PlatformSecondary contract to a new named object.
+// DeployToObjectWithMCMS deploys the PlatformSecondary contract to a new named object.
 // The resulting address will be calculated using the deployer's account address and the next sequence number
-func DeployToObject(
+func DeployToObjectWithMCMS(
 	auth aptos.TransactionSigner,
 	client aptos.AptosRpcClient,
 	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
 ) (aptos.AccountAddress, *api.PendingTransaction, PlatformSecondary, error) {
-	namedAddresses := map[string]aptos.AccountAddress{
-		"owner_secondary": ownerAddress,
-	}
+	namedAddresses := platformSecondaryNamedAddresses(ownerAddress, mcmsAddress)
 	address, tx, err := bind.DeployPackageToObject(auth, client, contracts.PlatformSecondary, namedAddresses)
 	if err != nil {
 		return aptos.AccountAddress{}, nil, nil, err
 	}
 	return address, tx, Bind(address, client), nil
+}
+
+func platformSecondaryNamedAddresses(
+	ownerAddress aptos.AccountAddress,
+	mcmsAddress aptos.AccountAddress,
+) map[string]aptos.AccountAddress {
+	return map[string]aptos.AccountAddress{
+		"owner_secondary": ownerAddress,
+		"mcms":            mcmsAddress,
+	}
 }

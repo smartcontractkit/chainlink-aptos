@@ -9,8 +9,6 @@ import (
 	cldf_aptos "github.com/smartcontractkit/chainlink-deployments-framework/chain/aptos"
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	cldfproposalutils "github.com/smartcontractkit/chainlink-deployments-framework/engine/cld/mcms/proposalutils"
-
-	adapterbind "github.com/smartcontractkit/chainlink-aptos/bindings/forwarder_mcms_adapter"
 )
 
 var (
@@ -19,7 +17,7 @@ var (
 )
 
 // ownedForwarder is a zone's forwarder checked to be owned by the party that will act on it:
-// the deployer (direct mode) or the adapter's MCMS owner account (MCMS mode).
+// the deployer (direct mode) or the forwarder's MCMS owner account (MCMS mode).
 type ownedForwarder struct {
 	chain cldf_aptos.Chain
 	fwd   forwarder
@@ -47,7 +45,11 @@ func loadOwnedForwarder(env cldf.Environment, chainSelector uint64, qualifier st
 		if err != nil {
 			return ownedForwarder{}, err
 		}
-		owner, ownerDesc = out.gov.adapter.owner, "the adapter's MCMS owner account; hand the forwarder to MCMS first or run without MCMS"
+		owner, err = out.gov.forwarderOwner(chain.Client, fwd)
+		if err != nil {
+			return ownedForwarder{}, err
+		}
+		ownerDesc = "its MCMS owner account; hand the forwarder to MCMS first or run without MCMS"
 	} else {
 		owner, err = deployerAddress(chain)
 		if err != nil {
@@ -65,8 +67,8 @@ func loadOwnedForwarder(env cldf.Environment, chainSelector uint64, qualifier st
 // the DON nodes' Aptos OCR2 onchain signing keys from the job distributor.
 //
 //   - Direct (MCMS unset): the deployer sends set_config; the forwarder must be deployer-owned.
-//   - MCMS: an MCMS proposal calls set_config through the adapter; the forwarder must be owned by
-//     the adapter's MCMS owner account.
+//   - MCMS: an MCMS proposal calls set_config through the forwarder's MCMS entrypoint; the forwarder
+//     must be owned by its MCMS owner account.
 type SetForwarderConfig struct{}
 
 type setConfigPlan struct {
@@ -114,7 +116,7 @@ func (SetForwarderConfig) Apply(env cldf.Environment, cfg SetForwarderConfigConf
 		return cldf.ChangesetOutput{}, nil
 	}
 
-	tx, err := adapterTx(adapterbind.NewEncoder(plan.gov.adapter.address).SetConfig(fwd.address, cfg.DON.ID, cfg.DON.ConfigVersion, cfg.DON.F, plan.oracles))
+	tx, err := forwarderTx(fwd.encoder.SetConfig(cfg.DON.ID, cfg.DON.ConfigVersion, cfg.DON.F, plan.oracles))
 	if err != nil {
 		return cldf.ChangesetOutput{}, err
 	}
@@ -163,7 +165,7 @@ func (ClearForwarderConfig) Apply(env cldf.Environment, cfg ClearForwarderConfig
 		return cldf.ChangesetOutput{}, nil
 	}
 
-	tx, err := adapterTx(adapterbind.NewEncoder(plan.gov.adapter.address).ClearConfig(fwd.address, cfg.DONID, cfg.ConfigVersion))
+	tx, err := forwarderTx(fwd.encoder.ClearConfig(cfg.DONID, cfg.ConfigVersion))
 	if err != nil {
 		return cldf.ChangesetOutput{}, err
 	}

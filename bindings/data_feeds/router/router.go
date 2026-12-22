@@ -40,9 +40,11 @@ type RouterEncoder interface {
 	TransferOwnership(to aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	AcceptOwnership() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetStateAddr() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	MCMSEntrypoint(Metadata aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	RegisterMCMSEntrypoint() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"data_feeds","module":"router","name":"accept_ownership","parameters":null},{"package":"data_feeds","module":"router","name":"configure_feeds","parameters":[{"name":"feed_ids","type":"vector\u003cvector\u003cu8\u003e\u003e"},{"name":"descriptions","type":"vector\u003c0x1::string::String\u003e"},{"name":"config_id","type":"vector\u003cu8\u003e"},{"name":"_fee_config_id","type":"vector\u003cu8\u003e"}]},{"package":"data_feeds","module":"router","name":"get_state_addr","parameters":null},{"package":"data_feeds","module":"router","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]}]`
+const FunctionInfo = `[{"package":"data_feeds","module":"router","name":"accept_ownership","parameters":null},{"package":"data_feeds","module":"router","name":"configure_feeds","parameters":[{"name":"feed_ids","type":"vector\u003cvector\u003cu8\u003e\u003e"},{"name":"descriptions","type":"vector\u003c0x1::string::String\u003e"},{"name":"config_id","type":"vector\u003cu8\u003e"},{"name":"_fee_config_id","type":"vector\u003cu8\u003e"}]},{"package":"data_feeds","module":"router","name":"get_state_addr","parameters":null},{"package":"data_feeds","module":"router","name":"mcms_entrypoint","parameters":[{"name":"_metadata","type":"address"}]},{"package":"data_feeds","module":"router","name":"register_mcms_entrypoint","parameters":null},{"package":"data_feeds","module":"router","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]}]`
 
 func NewRouter(address aptos.AccountAddress, client aptos.AptosRpcClient) RouterInterface {
 	contract := bind.NewBoundContract(address, "data_feeds", "router", client)
@@ -58,6 +60,7 @@ const (
 	ECANNOT_TRANSFER_TO_SELF uint64 = 1
 	ENOT_PROPOSED_OWNER      uint64 = 2
 	EREPORTS_DEPRECATED      uint64 = 3
+	EUNKNOWN_FUNCTION        uint64 = 4
 )
 
 // Structs
@@ -79,6 +82,9 @@ type OwnershipTransferred struct {
 
 type FeedRead struct {
 	FeedIds [][]byte `move:"vector<vector<u8>>"`
+}
+
+type McmsCallback struct {
 }
 
 type RouterContract struct {
@@ -210,4 +216,16 @@ func (c routerEncoder) AcceptOwnership() (bind.ModuleInformation, string, []apto
 
 func (c routerEncoder) GetStateAddr() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("get_state_addr", nil, []string{}, []any{})
+}
+
+func (c routerEncoder) MCMSEntrypoint(Metadata aptos.AccountAddress) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("mcms_entrypoint", nil, []string{
+		"address",
+	}, []any{
+		Metadata,
+	})
+}
+
+func (c routerEncoder) RegisterMCMSEntrypoint() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("register_mcms_entrypoint", nil, []string{}, []any{})
 }

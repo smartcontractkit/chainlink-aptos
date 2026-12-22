@@ -57,14 +57,16 @@ localhost:50103 chainlink.core.4:50103 notreal@fakeemail.ch fj293fbBnlQ!f9vNs
 localhost:50104 chainlink.core.5:50104 notreal@fakeemail.ch fj293fbBnlQ!f9vNs
 ```
 
-Switch back to the `aptos` repository.
+Switch back to the `aptos` repository and start the local infrastructure:
 
 ```bash
-scripts/setup.sh
+scripts/postgres.sh
+scripts/geth.sh
+scripts/devnet.sh
+scripts/core.sh
 ```
 
-After the setup, you'll want to redeploy the workflows to include the correct data feeds address. You can get the data feeds address via `$(cat contracts/data-feeds-contract_address.txt)`, then modify your workflow and redeploy it. The workflow is located at `scripts/workflow.toml`. The field to modify is `.targets[0].config.address`.
-
+The scripts that published and configured the contracts locally have been removed. To run a forwarder with MCMS on a localnet, use the integration tests: `go test ./forwarder/...` and `go test ./deployment/cre/...` in `integration-tests`.
 
 To update workflows, run the same `deploy-workflows` command, it'll upsert the workflows, then restart the core node, the workflows don't seem to shut down otherwise.
 

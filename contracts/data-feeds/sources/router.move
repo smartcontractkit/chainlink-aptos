@@ -1,13 +1,19 @@
 module data_feeds::router {
     use std::error;
     use std::event;
+    use std::option;
     use std::signer;
-    use std::string::String;
+    use std::string::{Self, String};
     use std::vector;
 
     use aptos_framework::object::{Self, ExtendRef, TransferRef};
 
+    use mcms::bcs_stream;
+    use mcms::mcms_registry;
+
     use data_feeds::registry::{Self, Benchmark, Report};
+
+    friend data_feeds::mcms_migration;
 
     const APP_OBJECT_SEED: vector<u8> = b"ROUTER";
 
@@ -40,6 +46,7 @@ module data_feeds::router {
     const ECANNOT_TRANSFER_TO_SELF: u64 = 1;
     const ENOT_PROPOSED_OWNER: u64 = 2;
     const EREPORTS_DEPRECATED: u64 = 3;
+    const EUNKNOWN_FUNCTION: u64 = 4;
 
     fun assert_is_owner(router: &Router, target_address: address) {
         assert!(
@@ -155,6 +162,70 @@ module data_feeds::router {
                 to: router.owner_address
             }
         );
+    }
+
+    // ================================================================
+    // |                      MCMS Entrypoint                         |
+    // ================================================================
+    struct McmsCallback has drop {}
+
+    public fun mcms_entrypoint<T: key>(
+        _metadata: object::Object<T>
+    ): option::Option<u128> acquires Router {
+        let (caller, function, data) =
+            mcms_registry::get_callback_params(@data_feeds, McmsCallback {});
+
+        let function_bytes = *function.bytes();
+        let stream = bcs_stream::new(data);
+
+        if (function_bytes == b"configure_feeds") {
+            let feed_ids =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            let descriptions =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_string(stream)
+                );
+            let config_id = bcs_stream::deserialize_vector_u8(&mut stream);
+            let fee_config_id = bcs_stream::deserialize_vector_u8(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            configure_feeds(
+                &caller,
+                feed_ids,
+                descriptions,
+                config_id,
+                fee_config_id
+            )
+        } else if (function_bytes == b"transfer_ownership") {
+            let to = bcs_stream::deserialize_address(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            transfer_ownership(&caller, to)
+        } else if (function_bytes == b"accept_ownership") {
+            bcs_stream::assert_is_consumed(&stream);
+            accept_ownership(&caller)
+        } else {
+            abort error::invalid_argument(EUNKNOWN_FUNCTION)
+        };
+
+        option::none()
+    }
+
+    /// Callable during upgrades from `mcms_migration::init_module`.
+    public(friend) fun register_mcms_entrypoint(publisher: &signer) {
+        mcms_registry::register_entrypoint(
+            publisher, string::utf8(b"router"), McmsCallback {}
+        );
+    }
+
+    #[test_only]
+    public fun test_register_mcms_entrypoint(publisher: &signer) {
+        register_mcms_entrypoint(publisher);
+    }
+
+    #[test_only]
+    public fun test_init_module(publisher: &signer) {
+        set_up_test(publisher);
     }
 
     #[test_only]

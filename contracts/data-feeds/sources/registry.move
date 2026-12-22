@@ -7,9 +7,13 @@ module data_feeds::registry {
     use std::string::{Self, String};
     use std::vector;
 
-    use aptos_framework::object::{Self, ExtendRef, TransferRef, Object};
+    use aptos_framework::object::{Self, ExtendRef, TransferRef};
+
+    use mcms::bcs_stream;
+    use mcms::mcms_registry;
 
     friend data_feeds::router;
+    friend data_feeds::mcms_migration;
 
     const APP_OBJECT_SEED: vector<u8> = b"REGISTRY";
 
@@ -134,6 +138,7 @@ module data_feeds::registry {
     const EEMPTY_WORKFLOW_OWNERS: u64 = 12;
     const EINVALID_RAW_REPORT: u64 = 13;
     const EALREADY_MIGRATED: u64 = 14;
+    const EUNKNOWN_FUNCTION: u64 = 15;
 
     // Schema types (For Backwards Compatibility) only
     const SCHEMA_V3: u16 = 3;
@@ -666,6 +671,8 @@ module data_feeds::registry {
     }
 
     // Getters
+    #[deprecated]
+    /// @deprecated Use `router::get_benchmarks` instead.
     public fun get_benchmarks(
         authority: &signer, feed_ids: vector<vector<u8>>
     ): vector<Benchmark> acquires Registry {
@@ -700,6 +707,9 @@ module data_feeds::registry {
         )
     }
 
+    #[deprecated]
+    /// @deprecated Report bytes are no longer stored. Use `router::get_benchmarks`
+    /// for benchmark values and timestamps, or `get_feeds` for complete feed state.
     public fun get_reports(
         authority: &signer, feed_ids: vector<vector<u8>>
     ): vector<Report> acquires Registry {
@@ -798,6 +808,84 @@ module data_feeds::registry {
         );
     }
 
+    // ================================================================
+    // |                      MCMS Entrypoint                         |
+    // ================================================================
+    struct McmsCallback has drop {}
+
+    public fun mcms_entrypoint<T: key>(
+        _metadata: object::Object<T>
+    ): option::Option<u128> acquires Registry {
+        let (caller, function, data) =
+            mcms_registry::get_callback_params(@data_feeds, McmsCallback {});
+
+        let function_bytes = *function.bytes();
+        let stream = bcs_stream::new(data);
+
+        if (function_bytes == b"set_feeds") {
+            let feed_ids =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            let descriptions =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_string(stream)
+                );
+            let config_id = bcs_stream::deserialize_vector_u8(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            set_feeds(&caller, feed_ids, descriptions, config_id)
+        } else if (function_bytes == b"remove_feeds") {
+            let feed_ids =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+            remove_feeds(&caller, feed_ids)
+        } else if (function_bytes == b"update_descriptions") {
+            let feed_ids =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            let descriptions =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_string(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+            update_descriptions(&caller, feed_ids, descriptions)
+        } else if (function_bytes == b"set_workflow_config") {
+            let allowed_workflow_owners =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            let allowed_workflow_names =
+                bcs_stream::deserialize_vector(
+                    &mut stream, |stream| bcs_stream::deserialize_vector_u8(stream)
+                );
+            bcs_stream::assert_is_consumed(&stream);
+            set_workflow_config(
+                &caller, allowed_workflow_owners, allowed_workflow_names
+            )
+        } else if (function_bytes == b"transfer_ownership") {
+            let to = bcs_stream::deserialize_address(&mut stream);
+            bcs_stream::assert_is_consumed(&stream);
+            transfer_ownership(&caller, to)
+        } else if (function_bytes == b"accept_ownership") {
+            bcs_stream::assert_is_consumed(&stream);
+            accept_ownership(&caller)
+        } else {
+            abort error::invalid_argument(EUNKNOWN_FUNCTION)
+        };
+
+        option::none()
+    }
+
+    /// Callable during upgrades from `mcms_migration::init_module`.
+    public(friend) fun register_mcms_entrypoint(publisher: &signer) {
+        mcms_registry::register_entrypoint(
+            publisher, string::utf8(b"registry"), McmsCallback {}
+        );
+    }
+
     // Struct accessors
     public fun get_benchmark_value(result: &Benchmark): u256 {
         result.benchmark
@@ -821,6 +909,39 @@ module data_feeds::registry {
 
     public fun get_feed_metadata_config_id(result: &FeedMetadata): vector<u8> {
         result.config_id
+    }
+
+    #[test_only]
+    public fun test_register_mcms_entrypoint(publisher: &signer) {
+        register_mcms_entrypoint(publisher);
+    }
+
+    #[test_only]
+    public fun test_init_module(
+        publisher: &signer, platform: &signer, platform_secondary: &signer
+    ) {
+        set_up_test(publisher, platform, platform_secondary);
+    }
+
+    #[test_only]
+    public fun test_get_pending_owner(): address acquires Registry {
+        borrow_global<Registry>(get_state_addr()).pending_owner_address
+    }
+
+    #[test_only]
+    public fun test_get_workflow_config(): (vector<vector<u8>>, vector<vector<u8>>) acquires Registry {
+        let WorkflowConfig {
+            allowed_workflow_owners,
+            allowed_workflow_names
+        } = get_workflow_config();
+        (allowed_workflow_owners, allowed_workflow_names)
+    }
+
+    #[test_only]
+    public fun test_feed_count(): u64 acquires Registry {
+        simple_map::length(
+            &borrow_global<Registry>(get_state_addr()).feeds
+        )
     }
 
     #[test_only]

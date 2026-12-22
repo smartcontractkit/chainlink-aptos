@@ -40,9 +40,9 @@ import (
 )
 
 // Test_ForwarderGovernance runs the whole CRE forwarder governance lifecycle on an Aptos
-// localnet, the way the data-feeds-cre-staging pipelines will: deployer-owned forwarders are
-// configured directly, then handed to a dedicated MCMS through the forwarder_mcms_adapter, and
-// configured through MCMS proposals from then on.
+// localnet, the way the data-feeds-cre-staging pipelines will: a dedicated MCMS is deployed,
+// deployer-owned forwarders (which register their MCMS entrypoint on publish) are configured
+// directly, then handed to MCMS and configured through MCMS proposals from then on.
 func Test_ForwarderGovernance(t *testing.T) {
 	selector := chain_selectors.APTOS_LOCALNET.Selector
 	rt, err := runtime.New(t.Context(), runtime.WithEnvOpts(
@@ -53,42 +53,10 @@ func Test_ForwarderGovernance(t *testing.T) {
 	env := rt.Environment()
 	chain := env.BlockChains.AptosChains()[selector]
 	deployer := chain.DeployerSigner.AccountAddress()
-
-	// ===== 0. Forwarders, deployed and owned by the deployer =====
-	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector})
-	primaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneA))
-	secondaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneB))
-	primary := platform.Bind(primaryAddr, chain.Client)
-	secondary := platform_secondary.Bind(secondaryAddr, chain.Client)
-	for _, f := range []interface {
-		GetOwner(*bind.CallOpts) (aptos.AccountAddress, error)
-	}{primary.Forwarder(), secondary.Forwarder()} {
-		owner, err := f.GetOwner(nil)
-		require.NoError(t, err)
-		require.Equal(t, deployer, owner)
-	}
-
-	t.Run("forwarders cannot be deployed twice", func(t *testing.T) {
-		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zones: []cre.Zone{cre.ZoneB}})
-		require.ErrorContains(t, err, "datastore conflict")
-	})
-
-	// ===== DON nodes in a test job distributor =====
-	donA, keysA := withDON(t, &env, selector, "zone-a", 4)
-	donB, keysB := withDON(t, &env, selector, "zone-b", 7)
-
 	timelock := &cldfproposalutils.TimelockConfig{MinDelay: time.Second, MCMSAction: mcmstypes.TimelockActionSchedule}
 
-	t.Run("direct set_config while the deployer owns the forwarder", func(t *testing.T) {
-		env, _ = apply(t, env, cre.SetForwarderConfig{}, cre.SetForwarderConfigConfig{
-			ChainSelector: selector, Zone: cre.ZoneA,
-			DON: cre.DON{ID: 1, ConfigVersion: 1, F: 1, NodeIDs: donA},
-		})
-		require.Equal(t, keysA, configOracles(t, chain, primaryAddr, contracts.Platform, 1, 1))
-	})
-
-	t.Run("adapter cannot be deployed before the MCMS", func(t *testing.T) {
-		err := cre.DeployForwarderAdapter{}.VerifyPreconditions(env, cre.DeployForwarderAdapterConfig{ChainSelector: selector, TimelockConfig: *timelock})
+	t.Run("forwarders cannot be deployed before the MCMS", func(t *testing.T) {
+		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneA})
 		require.ErrorContains(t, err, "AptosManyChainMultisig")
 	})
 
@@ -107,16 +75,12 @@ func Test_ForwarderGovernance(t *testing.T) {
 			TimelockConfig: *timelock,
 		})
 		mcmsAddr = refAddress(t, env, cre.AptosMCMSType, cre.DefaultQualifier)
-
-		// Until its proposal executes, MCMS does not own itself and cannot publish the adapter.
-		err := cre.DeployForwarderAdapter{}.VerifyPreconditions(env, cre.DeployForwarderAdapterConfig{ChainSelector: selector, TimelockConfig: *timelock})
-		require.ErrorContains(t, err, "does not own itself")
-
 		execute(t, env, out)
 		owner, err := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSAccount().Owner(nil)
 		require.NoError(t, err)
 		require.Equal(t, mcmsAddr, owner, "MCMS must own itself")
 	}))
+	registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
 
 	t.Run("a second CRE MCMS under the same qualifier is refused", func(t *testing.T) {
 		err := cre.DeployCREMCMS{}.VerifyPreconditions(env, cre.DeployCREMCMSConfig{
@@ -129,19 +93,48 @@ func Test_ForwarderGovernance(t *testing.T) {
 		require.ErrorContains(t, err, "datastore conflict")
 	})
 
-	// ===== 2. Adapter, published by MCMS =====
-	var adapterAddr, adapterOwner aptos.AccountAddress
-	require.True(t, t.Run("deploy adapter through MCMS", func(t *testing.T) {
-		var out cldf.ChangesetOutput
-		env, out = apply(t, env, cre.DeployForwarderAdapter{}, cre.DeployForwarderAdapterConfig{ChainSelector: selector, TimelockConfig: *timelock})
-		execute(t, env, out)
-		adapterAddr = refAddress(t, env, cre.AptosForwarderMcmsAdapterType, cre.DefaultQualifier)
-		adapterOwner = refAddress(t, env, cre.AptosForwarderMcmsAdapterOwnerType, cre.DefaultQualifier)
-
-		owned, err := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry().IsOwnedCodeObject(nil, adapterAddr)
+	// ===== 2. Forwarders, deployed and owned by the deployer, registered with MCMS =====
+	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneA})
+	env, _ = apply(t, env, cre.DeployForwarders{}, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneB})
+	primaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneA))
+	secondaryAddr := refAddress(t, env, cre.AptosForwarderType, string(cre.ZoneB))
+	primary := platform.Bind(primaryAddr, chain.Client)
+	secondary := platform_secondary.Bind(secondaryAddr, chain.Client)
+	mcmsOwners := map[aptos.AccountAddress]aptos.AccountAddress{}
+	for addr, f := range map[aptos.AccountAddress]interface {
+		GetOwner(*bind.CallOpts) (aptos.AccountAddress, error)
+	}{primaryAddr: primary.Forwarder(), secondaryAddr: secondary.Forwarder()} {
+		owner, err := f.GetOwner(nil)
 		require.NoError(t, err)
-		require.True(t, owned, "adapter code must be owned by MCMS")
-	}))
+		require.Equal(t, deployer, owner)
+
+		registered, err := registry.GetRegisteredOwnerAddress(nil, addr)
+		require.NoError(t, err, "publishing registers the forwarder's MCMS entrypoint")
+		preexisting, err := registry.GetPreexistingCodeObjectOwnerAddress(nil, addr)
+		require.NoError(t, err)
+		require.Equal(t, preexisting, registered)
+		require.Equal(t, deployer, codeObjectOwnerOf(t, chain, addr), "the deployer keeps the code object")
+		mcmsOwners[addr] = registered
+	}
+	primaryMCMSOwner, secondaryMCMSOwner := mcmsOwners[primaryAddr], mcmsOwners[secondaryAddr]
+	require.NotEqual(t, primaryMCMSOwner, secondaryMCMSOwner, "each forwarder has its own MCMS owner account")
+
+	t.Run("forwarders cannot be deployed twice", func(t *testing.T) {
+		err := cre.DeployForwarders{}.VerifyPreconditions(env, cre.DeployForwardersConfig{ChainSelector: selector, Zone: cre.ZoneB})
+		require.ErrorContains(t, err, "datastore conflict")
+	})
+
+	// ===== DON nodes in a test job distributor =====
+	donA, keysA := withDON(t, &env, selector, "zone-a", 4)
+	donB, keysB := withDON(t, &env, selector, "zone-b", 7)
+
+	t.Run("direct set_config while the deployer owns the forwarder", func(t *testing.T) {
+		env, _ = apply(t, env, cre.SetForwarderConfig{}, cre.SetForwarderConfigConfig{
+			ChainSelector: selector, Zone: cre.ZoneA,
+			DON: cre.DON{ID: 1, ConfigVersion: 1, F: 1, NodeIDs: donA},
+		})
+		require.Equal(t, keysA, configOracles(t, chain, primaryAddr, contracts.Platform, 1, 1))
+	})
 
 	t.Run("MCMS accept before any transfer is refused", func(t *testing.T) {
 		err := cre.AcceptForwarderOwnership{}.VerifyPreconditions(env, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector, MCMS: timelock})
@@ -157,10 +150,10 @@ func Test_ForwarderGovernance(t *testing.T) {
 
 		owner, err := primary.Forwarder().GetOwner(nil)
 		require.NoError(t, err)
-		require.Equal(t, adapterOwner, owner)
+		require.Equal(t, primaryMCMSOwner, owner)
 		owner, err = secondary.Forwarder().GetOwner(nil)
 		require.NoError(t, err)
-		require.Equal(t, adapterOwner, owner)
+		require.Equal(t, secondaryMCMSOwner, owner)
 	}))
 
 	t.Run("direct set_config after the handover is refused", func(t *testing.T) {
@@ -205,32 +198,19 @@ func Test_ForwarderGovernance(t *testing.T) {
 		require.Equal(t, deployer, owner)
 		owner, err = primary.Forwarder().GetOwner(nil)
 		require.NoError(t, err)
-		require.Equal(t, adapterOwner, owner, "zone-a stays with MCMS")
+		require.Equal(t, primaryMCMSOwner, owner, "zone-a stays with MCMS")
 	})
 
-	t.Run("register zone-a code object with MCMS, then transfer it", func(t *testing.T) {
-		registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
-		codeObjectOwner, err := registry.GetPreexistingCodeObjectOwnerAddress(nil, primaryAddr)
-		require.NoError(t, err)
-		require.NotEqual(t, adapterOwner, codeObjectOwner, "code object owner is not the adapter's owner account")
-
+	t.Run("transfer zone-a code object to its MCMS owner", func(t *testing.T) {
 		cfg := cre.RegisterForwarderCodeObjectsConfig{ChainSelector: selector, Zones: []cre.Zone{cre.ZoneA}, TimelockConfig: *timelock}
-		var out cldf.ChangesetOutput
-		env, out = apply(t, env, cre.RegisterForwarderCodeObjects{}, cfg)
-		execute(t, env, out)
+		require.ErrorContains(t, cre.RegisterForwarderCodeObjects{}.VerifyPreconditions(env, cfg), "already registered", "publishing registered it")
 
-		registered, err := registry.GetRegisteredOwnerAddress(nil, primaryAddr)
-		require.NoError(t, err)
-		require.Equal(t, codeObjectOwner, registered)
-		require.ErrorContains(t, cre.RegisterForwarderCodeObjects{}.VerifyPreconditions(env, cfg), "already registered")
-
-		// Registered but not yet transferred: MCMS cannot upgrade yet.
 		owned, err := registry.IsOwnedCodeObject(nil, primaryAddr)
 		require.NoError(t, err)
 		require.False(t, owned)
 
 		object := bind.NewBoundContract(aptos.AccountOne, "", "object", chain.Client)
-		module, fn, typeTags, args, err := object.Encode("transfer_call", nil, []string{"address", "address"}, []any{primaryAddr, codeObjectOwner})
+		module, fn, typeTags, args, err := object.Encode("transfer_call", nil, []string{"address", "address"}, []any{primaryAddr, primaryMCMSOwner})
 		require.NoError(t, err)
 		tx, err := object.Transact(&bind.TransactOpts{Signer: chain.DeployerSigner}, module, fn, typeTags, args)
 		require.NoError(t, err)
@@ -243,7 +223,7 @@ func Test_ForwarderGovernance(t *testing.T) {
 
 	t.Run("upgrade zone-a in place through MCMS", func(t *testing.T) {
 		err := cre.UpgradeForwarder{}.VerifyPreconditions(env, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneB, MCMS: timelock})
-		require.ErrorContains(t, err, "not registered with MCMS", "zone-b's code object was never registered")
+		require.ErrorContains(t, err, "not held by its MCMS code object owner", "zone-b's code object stays with the deployer")
 		err = cre.UpgradeForwarder{}.VerifyPreconditions(env, cre.UpgradeForwarderConfig{ChainSelector: selector, Zone: cre.ZoneA})
 		require.ErrorContains(t, err, "not the deployer", "zone-a's code object now belongs to MCMS")
 
@@ -255,7 +235,7 @@ func Test_ForwarderGovernance(t *testing.T) {
 
 		owner, err := primary.Forwarder().GetOwner(nil)
 		require.NoError(t, err)
-		require.Equal(t, adapterOwner, owner, "the upgrade keeps forwarder state")
+		require.Equal(t, primaryMCMSOwner, owner, "the upgrade keeps forwarder state")
 
 		var setOut cldf.ChangesetOutput
 		env, setOut = apply(t, env, cre.SetForwarderConfig{}, cre.SetForwarderConfigConfig{
@@ -274,9 +254,7 @@ func Test_ForwarderGovernance(t *testing.T) {
 	})
 
 	t.Run("MCMS hands zone-a state and code object back to the deployer", func(t *testing.T) {
-		registry := mcmsbind.Bind(mcmsAddr, chain.Client).MCMSRegistry()
-		mcmsCodeObjectOwner, err := registry.GetRegisteredOwnerAddress(nil, primaryAddr)
-		require.NoError(t, err)
+		mcmsCodeObjectOwner := primaryMCMSOwner
 		require.Equal(t, mcmsCodeObjectOwner, codeObjectOwnerOf(t, chain, primaryAddr))
 
 		zoneA := []cre.Zone{cre.ZoneA}
@@ -290,7 +268,8 @@ func Test_ForwarderGovernance(t *testing.T) {
 		env, out = apply(t, env, cre.TransferForwarderCodeObject{}, codeObjectCfg)
 		execute(t, env, out)
 
-		env, _ = apply(t, env, cre.AcceptForwarderOwnership{}, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector, Zones: zoneA})
+		// Both zones: zone-b was already accepted above and is skipped.
+		env, _ = apply(t, env, cre.AcceptForwarderOwnership{}, cre.AcceptForwarderOwnershipConfig{ChainSelector: selector})
 		tx, err := registry.AcceptCodeObject(&bind.TransactOpts{Signer: chain.DeployerSigner}, primaryAddr)
 		require.NoError(t, err)
 		require.NoError(t, chain.Confirm(tx.Hash))
