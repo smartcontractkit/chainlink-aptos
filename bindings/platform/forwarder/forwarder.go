@@ -24,6 +24,7 @@ var (
 type ForwarderInterface interface {
 	GetTransmissionState(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bool, error)
 	GetTransmitter(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*aptos.AccountAddress, error)
+	GetTransmission(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*Transmission, error)
 	GetOwner(opts *bind.CallOpts) (aptos.AccountAddress, error)
 	GetConfig(opts *bind.CallOpts, donId uint32, configVersion uint32) (Config, error)
 
@@ -40,6 +41,7 @@ type ForwarderInterface interface {
 type ForwarderEncoder interface {
 	GetTransmissionState(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetTransmitter(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	GetTransmission(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetOwner() (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	GetConfig(donId uint32, configVersion uint32) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	SetConfig(donId uint32, configVersion uint32, f byte, oracles [][]byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
@@ -54,9 +56,10 @@ type ForwarderEncoder interface {
 	ToU16be(data []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ToU32be(data []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 	ValidateAndProcessReport(receiver aptos.AccountAddress, rawReport []byte, signatures []Signature) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
+	RecordedSequenceNumber(transmissionId []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error)
 }
 
-const FunctionInfo = `[{"package":"platform","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
+const FunctionInfo = `[{"package":"platform","module":"forwarder","name":"accept_ownership","parameters":null},{"package":"platform","module":"forwarder","name":"clear_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"}]},{"package":"platform","module":"forwarder","name":"dispatch","parameters":[{"name":"receiver","type":"address"},{"name":"metadata","type":"vector\u003cu8\u003e"},{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"get_state_addr","parameters":null},{"package":"platform","module":"forwarder","name":"recorded_sequence_number","parameters":[{"name":"transmission_id","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"set_config","parameters":[{"name":"don_id","type":"u32"},{"name":"config_version","type":"u32"},{"name":"f","type":"u8"},{"name":"oracles","type":"vector\u003cvector\u003cu8\u003e\u003e"}]},{"package":"platform","module":"forwarder","name":"signature_from_bytes","parameters":[{"name":"bytes","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u16be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"to_u32be","parameters":[{"name":"data","type":"vector\u003cu8\u003e"}]},{"package":"platform","module":"forwarder","name":"transfer_ownership","parameters":[{"name":"to","type":"address"}]},{"package":"platform","module":"forwarder","name":"transmission_id","parameters":[{"name":"receiver","type":"address"},{"name":"workflow_execution_id","type":"vector\u003cu8\u003e"},{"name":"report_id","type":"u16"}]},{"package":"platform","module":"forwarder","name":"validate_and_process_report","parameters":[{"name":"receiver","type":"address"},{"name":"raw_report","type":"vector\u003cu8\u003e"},{"name":"signatures","type":"vector\u003cSignature\u003e"}]}]`
 
 func NewForwarder(address aptos.AccountAddress, client aptos.AptosRpcClient) ForwarderInterface {
 	contract := bind.NewBoundContract(address, "platform", "forwarder", client)
@@ -101,6 +104,14 @@ type State struct {
 
 type Config struct {
 	F byte `move:"u8"`
+}
+
+type Transmission struct {
+	Transmitter    aptos.AccountAddress `move:"address"`
+	SequenceNumber *uint64              `move:"0x1::option::Option<u64>"`
+}
+
+type TransmissionSequenceNumbers struct {
 }
 
 type ConfigSet struct {
@@ -187,6 +198,27 @@ func (c ForwarderContract) GetTransmitter(opts *bind.CallOpts, receiver aptos.Ac
 
 	if err := codec.DecodeAptosJsonArray(callData, &r0); err != nil {
 		return *new(*aptos.AccountAddress), err
+	}
+	return r0.Value(), nil
+}
+
+func (c ForwarderContract) GetTransmission(opts *bind.CallOpts, receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (*Transmission, error) {
+	module, function, typeTags, args, err := c.forwarderEncoder.GetTransmission(receiver, workflowExecutionId, reportId)
+	if err != nil {
+		return *new(*Transmission), err
+	}
+
+	callData, err := c.Call(opts, module, function, typeTags, args)
+	if err != nil {
+		return *new(*Transmission), err
+	}
+
+	var (
+		r0 bind.StdOption[Transmission]
+	)
+
+	if err := codec.DecodeAptosJsonArray(callData, &r0); err != nil {
+		return *new(*Transmission), err
 	}
 	return r0.Value(), nil
 }
@@ -299,6 +331,18 @@ func (c forwarderEncoder) GetTransmissionState(receiver aptos.AccountAddress, wo
 
 func (c forwarderEncoder) GetTransmitter(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
 	return c.BoundContract.Encode("get_transmitter", nil, []string{
+		"address",
+		"vector<u8>",
+		"u16",
+	}, []any{
+		receiver,
+		workflowExecutionId,
+		reportId,
+	})
+}
+
+func (c forwarderEncoder) GetTransmission(receiver aptos.AccountAddress, workflowExecutionId []byte, reportId uint16) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("get_transmission", nil, []string{
 		"address",
 		"vector<u8>",
 		"u16",
@@ -432,5 +476,13 @@ func (c forwarderEncoder) ValidateAndProcessReport(receiver aptos.AccountAddress
 		receiver,
 		rawReport,
 		signatures,
+	})
+}
+
+func (c forwarderEncoder) RecordedSequenceNumber(transmissionId []byte) (bind.ModuleInformation, string, []aptos.TypeTag, [][]byte, error) {
+	return c.BoundContract.Encode("recorded_sequence_number", nil, []string{
+		"vector<u8>",
+	}, []any{
+		transmissionId,
 	})
 }
