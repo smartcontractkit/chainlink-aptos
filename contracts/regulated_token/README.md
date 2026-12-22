@@ -149,6 +149,30 @@ aptos move view \
 - Only the admin can grant/revoke roles
 - Roles must be explicitly granted by the admin
 
+### Upgrading an Existing Deployment
+
+Account freezes now apply to the root owner of a store, and each store is pinned to the root owner it had when it was empty.
+A store that already held a balance before the upgrade has no pin:
+
+- An account's own primary store keeps working. Its owner can never change, so it needs no pin.
+- Any other funded store, such as one in a vault or position object, rejects deposits and withdrawals
+  with `E_STORE_NOT_PINNED` until it is pinned with `pin_stores` or recovered.
+
+The pin check cannot tell a deleted object from an account. If an account owns an object with a funded,
+unpinned primary store, it can delete that object and its store then passes as an account's primary store.
+A freeze on that account no longer reaches the store.
+
+So right after the upgrade, in the same batch if you can:
+
+1. List every funded store that is not an account's own primary store: stores under objects, object primary stores, and secondary stores an account owns directly.
+2. For each one, pick one option:
+   - To leave the funds in place, confirm the store's current root owner and call `pin_stores` (FREEZER_ROLE). The store then works as if it had been pinned while empty.
+     Pin an object's primary store before the object can be deleted: once pinned, deleting the object locks the store with `E_STORE_OWNERSHIP_CHANGED`.
+   - Otherwise call `freeze_stores`. The frozen flag lives on the store, so it still holds after the object is deleted.
+3. Move the funds out of the frozen stores with `recover_frozen_stores` (or `burn_frozen_stores`), then `unfreeze_stores` if the store should be used again.
+
+These stores are locked by `E_STORE_NOT_PINNED` anyway, so freezing them costs their holders nothing.
+
 ## Deployment and Usage
 
 ### Prerequisites
@@ -353,6 +377,10 @@ aptos move view \
 2. **Recipient account is frozen**: Recipient must be unfrozen to receive tokens
 3. **Contract is paused**: No transfers allowed when contract is paused
 4. **Insufficient balance**: Sender must have enough tokens
+5. **Store pin missing or stale** (stores held under an object): a funded store is pinned to the root owner
+   it had when it was last empty. A funded store with no pin aborts `E_STORE_NOT_PINNED`, and one whose root
+   owner has changed since aborts `E_STORE_OWNERSHIP_CHANGED`. An empty store rebinds on its next credit.
+   A funded store rebinds when an UNFREEZER_ROLE holder calls `repin_stores` on it.
 
 ```bash
 # Pre-transfer checks
@@ -435,6 +463,60 @@ aptos move view \
   --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::is_frozen \
   --args address:<ACCOUNT_ADDRESS>
 ```
+
+An account freeze flags the account's primary store and blocks every store whose root owner is
+the frozen account. Handing off the object that holds a funded store does not escape it: the
+store is pinned (see below) and locks. Freezing an object in the middle of an ownership chain does
+not lock stores nested under it; the checks cover the root owner and the store's direct owner.
+Freeze the root account, or the store with `freeze_stores`, to lock them. The freezer can also
+flag stores one by one, for two cases:
+
+- A store an account freeze does not reach. If the object holding a store is deleted before the
+  store is funded, the store's root owner is the deleted object's address, which no account freeze names.
+  A holder who keeps the `ExtendRef` of a store, or of its holding object, can also root it at another
+  address. Only `freeze_stores` locks such a store.
+- A nested store that `burn_frozen_stores` or `recover_frozen_stores` should act on. Burn skips a store
+  without the flag, and recovery aborts on one (`E_STORE_MUST_BE_FROZEN_FOR_RECOVERY`).
+
+The flag lives on the store and follows it:
+
+```bash
+# Freeze specific stores (requires FREEZER_ROLE)
+aptos move run \
+  --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::freeze_stores \
+  --args 'address:["<STORE_ADDRESS>"]' \
+  --profile freezer
+
+# Unfreeze specific stores (requires UNFREEZER_ROLE)
+aptos move run \
+  --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::unfreeze_stores \
+  --args 'address:["<STORE_ADDRESS>"]' \
+  --profile freezer
+
+# Check if a store is frozen
+aptos move view \
+  --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::is_store_frozen \
+  --args address:<STORE_ADDRESS>
+
+# Burn or recover the full balance of frozen stores
+# (BURNER_ROLE or BRIDGE_MINTER_OR_BURNER_ROLE, and RECOVERY_ROLE)
+aptos move run \
+  --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::burn_frozen_stores \
+  --args 'address:["<STORE_ADDRESS>"]' \
+  --profile burner
+aptos move run \
+  --function-id <REGULATED_TOKEN_ADDRESS>::regulated_token::recover_frozen_stores \
+  --args 'address:["<STORE_ADDRESS>"]' address:<RECIPIENT> \
+  --profile recovery
+```
+
+A funded store stays pinned to the root owner it had when it was last empty. If the object that
+holds it changes hands, the store rejects deposits and withdrawals with `E_STORE_OWNERSHIP_CHANGED`.
+Deposits need no signer from the owner, so anyone can cause this: sending 1 unit to an empty object
+store pins it to its current root owner. To release such a store with its funds in place, confirm the
+new root owner and call `repin_stores` (requires UNFREEZER_ROLE). To move the funds out instead, call
+`freeze_stores` and then `recover_frozen_stores`. Once it is empty and unfrozen, it rebinds to its new
+root owner on the next credit.
 
 #### Pausing and Administrative Functions
 
